@@ -6,6 +6,14 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  DEFAULT_CHECKPOINT_INTERVAL,
+  DEFAULT_MAX_ROLLBACKS,
+  DEFAULT_TEST_FAILURE_THRESHOLD,
+} from '../../packages/core/checkpoint/src/types.ts'
+import type { CheckpointMode } from '../../packages/core/checkpoint/src/types.ts'
+
+export type { CheckpointMode }
 
 /** CLI version reported by `--version` and the banner. */
 export const VERSION = '0.1.0'
@@ -17,9 +25,7 @@ export const DEFAULT_TIMEOUT_MS = 180_000
 /** Consecutive failed tool calls that trip the breaker. */
 export const DEFAULT_MAX_TOOL_FAILURES = 3
 
-/** Snapshot policy names accepted by `--checkpoint-mode`; A1 only records it. */
-export type CheckpointMode = 'none' | 'visible_test' | 'random'
-
+/** Snapshot policy names accepted by `--checkpoint-mode`; A2 owns the behaviour. */
 const CHECKPOINT_MODES: ReadonlySet<string> = new Set<CheckpointMode>(['none', 'visible_test', 'random'])
 
 /** Optional `eval.config.json` read before flags and environment variables. */
@@ -31,6 +37,12 @@ export interface EvalConfig {
   max_tool_failures?: number
   checkpoint_mode?: string
   auto_approve?: boolean
+  test_command?: string
+  max_rollbacks?: number
+  test_failure_threshold?: number
+  random_checkpoint_interval?: number
+  workspace_only?: boolean
+  blocked_commands?: string[]
 }
 
 /** Absolute path of `harness/cli`. */
@@ -66,8 +78,20 @@ export interface CliConfig {
   timeoutMs: number
   /** Consecutive tool failures that trip the breaker; 0 disables it. */
   maxToolFailures: number
-  /** Snapshot policy for A2; A1 records it without taking snapshots. */
+  /** Snapshot policy for this run. */
   checkpointMode: CheckpointMode
+  /** Command running the public test suite; enables the `run_tests` tool. */
+  testCommand?: string
+  /** Restores allowed per task. */
+  maxRollbacks: number
+  /** Consecutive failing test runs that trigger a restore. */
+  testFailureThreshold: number
+  /** Editing steps between snapshots in `random` mode. */
+  checkpointInterval: number
+  /** Reject tool paths outside `cwd`; on for sandboxed (headless) runs. */
+  workspaceOnly: boolean
+  /** Extra shell patterns blocked before spawn. */
+  blockedCommands?: readonly string[]
   /** Run mutating tools without asking. */
   autoApprove: boolean
   color: boolean
@@ -305,6 +329,34 @@ export function resolveConfig(flags: CliFlags): CliConfig {
     timeoutMs: numeric(['ASTRA_TIMEOUT_MS'], file.timeout_ms, DEFAULT_TIMEOUT_MS),
     maxToolFailures: numeric(['ASTRA_MAX_TOOL_FAILURES'], file.max_tool_failures, DEFAULT_MAX_TOOL_FAILURES, true),
     checkpointMode: checkpointRaw as CheckpointMode,
+    testCommand: (() => {
+      const fromEnv = pick('ASTRA_TEST_COMMAND')
+      if (fromEnv !== undefined) return fromEnv
+      const fromFile = typeof file.test_command === 'string' ? file.test_command.trim() : ''
+      return fromFile === '' ? undefined : fromFile
+    })(),
+    maxRollbacks: numeric(['ASTRA_MAX_ROLLBACKS'], file.max_rollbacks, DEFAULT_MAX_ROLLBACKS, true),
+    testFailureThreshold: numeric(
+      ['ASTRA_TEST_FAILURE_THRESHOLD'],
+      file.test_failure_threshold,
+      DEFAULT_TEST_FAILURE_THRESHOLD,
+    ),
+    checkpointInterval: numeric(
+      ['ASTRA_CHECKPOINT_INTERVAL'],
+      file.random_checkpoint_interval,
+      DEFAULT_CHECKPOINT_INTERVAL,
+    ),
+    // A sandboxed run cannot be allowed to write outside its workspace; an
+    // interactive shell still may, so the default follows the mode.
+    workspaceOnly: (() => {
+      const raw = pick('ASTRA_WORKSPACE_ONLY')
+      if (raw !== undefined) return raw !== '0' && raw.toLowerCase() !== 'false'
+      if (typeof file.workspace_only === 'boolean') return file.workspace_only
+      return headless || logDir !== undefined
+    })(),
+    ...Array.isArray(file.blocked_commands)
+      ? { blockedCommands: file.blocked_commands.filter((item): item is string => typeof item === 'string') }
+      : {},
     autoApprove: headless ? true : flags.ask ? false : (flags.yes || file.auto_approve === true || !process.stdin.isTTY),
     color: flags.color ?? (process.stdout.isTTY === true && !process.env.NO_COLOR),
     systemExtra: flags.system ?? pick('ASTRA_SYSTEM_EXTRA'),

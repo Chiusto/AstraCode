@@ -9,7 +9,9 @@ Agent 运行时：会话日志、Agent 标识、回合循环、工具与执行�
 | [`agent-loop/`](agent-loop/README.zh.md) | `runTurn`：回合/步骤边界、工具批处理、重试、压缩、时间上下文、取消 |
 | [`tools/`](tools/README.zh.md) | 内置工具（命令、读写文件、列目录）与工具契约 |
 | [`tool-executor-native/`](tool-executor-native/README.zh.md) | 原生执行器：参数解析、未知工具、审批、错误转结果 |
+| `tool-policy/` | 副作用分类、`idempotencyKey` 账本、路径白名单与命令黑名单 |
 | [`system-prompt/`](system-prompt/README.zh.md) | 有序段落的组装与渲染 |
+| `checkpoint/` | 内容寻址的工作区快照 + 回滚状态机（A2：`visible_test` / `random`） |
 
 ## 一回合的生命周期
 
@@ -18,8 +20,9 @@ user/message → turn/start
   → [每步] 压缩检查 → 时间读数 → step/start
       → request/header → 模型流式回复 → assistant/message
       → tool/call → 工具执行 → tool/result
+      → [可选] checkpoint/save | checkpoint/rollback → user/message（回滚提示）
       → step/end
-  → turn/end {completed | aborted | max-tokens | error | interrupted}
+  → turn/end {completed | aborted | max-tokens | error | blocked | interrupted}
 ```
 
 除 `request/header`、`tool/call`、`turn/*`、`step/*` 等日志事件外，带 `surfaceOp` 的事件进入模型可见历史；`replace` 用于压缩后的 checkpoint。

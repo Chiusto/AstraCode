@@ -156,7 +156,12 @@ API Key 从 `AstraCode/.env` 的 `DEEPSEEK_API_KEY` 读取（也接受同名环�
 | `read_file` | 带行号读取文本文件，支持 `offset` / `limit` | 否 |
 | `write_file` | 新建或整体覆盖文件，自动建目录 | 是 |
 | `edit_file` | 精确替换片段，多处匹配时会拒绝 | 是 |
+| `append_file` | 追加文本（非幂等：同参调用两次就追加两次） | 是 |
 | `list_dir` | 列目录，目录优先 | 否 |
+
+`run_tests` 只在配置了 `test_command` 时注册：它不接受任何参数，命令由 harness 固定，模型无法指定目录或参数，因此碰不到隐藏测试。它只看退出码，不解析用例名。
+
+每个工具在注册表里都带确定性契约：`sideEffect`（`read` / `write` / `destructive`）、`applicableWhen`、`prohibitedWhen`。后两者会拼进发给模型的 `description` 末尾两行（`Applicable when:` / `Do not use when:`），`sideEffect` 只用于本地策略路由，不进 prompt。`mutating` 字段已删除，审批改为「非 `read` 即询问」。
 
 交互模式下每次写操作都会询问 `y/N/a`（`a` 表示本会话剩余调用全部允许）。加 `-y` 全部自动执行；`-p` 单次模式因没有交互界面，默认自动执行。
 
@@ -205,10 +210,12 @@ results/T01/run-1/
 ├── traces/trace.jsonl           # 跨会话镜像
 ├── trace.md                     # 5 分钟排障视图
 ├── result.json                  # 机器可读结论
+├── checkpoints/                 # 快照清单 + blobs/（A2，仅在启用 checkpoint 时）
+├── idempotency.jsonl            # 写工具幂等账本（A3）
 └── tool-output/<seq>-<工具>-stdout.txt / -stderr.txt
 ```
 
-`result.json` 字段：`schema_version`、`task_file`、`workspace`、`session_id`、`trace_id`、`model`、`harness_git_commit`、`checkpoint_mode`、`status`、`reason`、`exit_code`、`duration_ms`、`steps`、`usage`、`files_changed`、`limits`、`error`。
+`result.json` 字段：`schema_version`、`task_file`、`workspace`、`session_id`、`trace_id`、`model`、`harness_git_commit`、`checkpoint_mode`、`status`、`reason`、`exit_code`、`duration_ms`、`steps`、`usage`、`files_changed`、`limits`、`checkpoints`、`idempotency`、`error`。
 
 上限与退出码：
 
@@ -242,6 +249,102 @@ results/T01/run-1/
 
 优先级：默认值 ← `eval.config.json` ← 环境变量 ← 命令行。
 
+## Checkpoint 与回滚（A2）
+
+`--checkpoint-mode` 控制是否在运行中保存工作区快照、以及失败后是否自动回滚。
+
+| 模式 | 何时存档 | 何时回滚 |
+|---|---|---|
+| `none` | 不存档 | 不回滚（默认） |
+| `visible_test` | 仅在 Agent 主动调用 `run_tests` 且**退出码为 0** 时 | 连续 `test_failure_threshold`（默认 2）次 `run_tests` 非 0，或剩余步数只剩 2 时测试仍为红 |
+| `random` | 每 `random_checkpoint_interval`（默认 2）个编辑步（`write_file` / `edit_file` / `run_terminal`） | 同 `visible_test` |
+
+回滚次数上限 `max_rollbacks = 2`，用完不再恢复。回滚后连续失败计数清零，避免一次误尝试立刻吃掉第二次额度。预算兜底在**剩余 2 步**时触发：留 1 步重做修改、1 步验证，不会刚回滚就撞上 `max_steps`。
+
+存档是内容寻址的：`<log-dir>/checkpoints/blobs/<sha 前两位>/<sha>` 只存一份相同内容，清单 `<checkpointId>.json` 记录路径与 SHA-256。回滚按清单写回，并删除清单之外的新文件——否则 Agent 误建的模块会留下来干扰后续执行。快照排除 `.git`、`node_modules`、`.venv`、`dist`、`build`、`runs` 以及**任何 `tests/private` 路径**。
+
+四条不泄漏约束：
+
+1. `run_tests` 零参数，命令只来自 harness 配置；
+2. 遍历时显式排除 `tests/private`，即使它误留在沙箱也不进 blob；
+3. 回滚提示只写恢复/删除的文件数与触发原因，不写用例名与断言；
+4. 系统提示词不出现任何靶场文件名或题目提示。
+
+一次回滚会写 `checkpoint/rollback`，随后追加一条 `user/message`（`source.kind = "checkpoint-rollback"`）告诉模型「已回到哪个检查点、恢复了多少文件、还剩几次额度，请先 `read_file` 再改」。历史里的失败轨迹保留，不做重写。
+
+相关配置：
+
+```json
+{
+  "checkpoint_mode": "visible_test",
+  "test_command": "node --test tests/public",
+  "max_rollbacks": 2,
+  "test_failure_threshold": 2,
+  "random_checkpoint_interval": 2
+}
+```
+
+对应环境变量：`ASTRA_TEST_COMMAND`、`ASTRA_MAX_ROLLBACKS`、`ASTRA_TEST_FAILURE_THRESHOLD`、`ASTRA_CHECKPOINT_INTERVAL`。`result.json.checkpoints` 汇总 `saved` / `rolled_back` / `last_id`，`trace.md` 有独立的「Checkpoint」时间线。
+
+`run_tests` 的红色结果记 `error.code = "TEST_FAILED"`，并且**不计入** A1 的「连续工具失败」熔断——测试失败是待消费的信号，不是工具坏了。
+
+单测与脚本化 e2e（不调模型）在 `harness/packages/core/checkpoint/test/`：
+
+```bash
+node --test harness/packages/core/checkpoint/test/*.test.ts
+```
+
+## 工具策略与幂等（A3）
+
+执行器在执行前先按 `sideEffect` 路由，判定与执行分离：
+
+| 分类 | 重试 | 账本 | 守卫 |
+|---|---|---|---|
+| `read` | 最多 2 次指数退避（100ms / 300ms），且只对 `ETIMEDOUT`、`ECONNRESET`、`EBUSY` 这类瞬态**抛出**错误 | 不记 | 路径须在工作区内 |
+| `write` | 不自动重试 | 记；同键重放直接返回记录结果 | 路径须在工作区内；`tests/**` 直接拦截 |
+| `destructive` | 不重试（`retryable: false`） | 不记（命令行效果无法按参数判定） | 命令黑名单 + `tests/` 写入模式扫描 |
+
+两条硬规则：**返回型 `isError` 一律不重试**（读不到文件是确定性结果，重试只浪费步数）；**命令不进账本**（同一行命令在不同 cwd / 环境下效果不同，按参数哈希声称幂等是假的）。
+
+幂等键：
+
+```text
+sha256(trace_id + step_scope + tool + normalized_args)     # step_scope = "turn:stepIndex"
+```
+
+调用 id 被**故意排除**：模型重发同参调用时 id 会变，含进去就永远命不中。参数先按键名排序再序列化，避免键序分叉。账本 `<log-dir>/idempotency.jsonl`（交互模式为 `<session-dir>/idempotency.jsonl`），一行一条，首次记录胜出；命中时 `tool/result.replayed = true`，模型看到的是记录下来的结果，底层不再执行。
+
+范围要说清：键里带 per-turn 的 `trace_id`，所以保证的是「同一回合、同一步、同参」的重复派发（执行器重试、崩溃后重放同一 step）只落一次盘；**跨回合的主动重发不视为重复**，会真的执行。
+
+守卫与错误码：
+
+```json
+{"isError":true,"content":"Blocked by policy: 路径不在工作区内：../escape.txt","summary":"策略拦截",
+ "error":{"name":"PolicyBlockedError","code":"ERR_POLICY_BLOCKED","retryable":false}}
+```
+
+- `workspaceOnly`：headless（或带 `--log-dir`）默认开，交互默认关；`ASTRA_WORKSPACE_ONLY=0` 或配置 `"workspace_only": false` 可关。判定前统一把 `\` 归一成 `/`，因此 `tests\public\x.ts` 不会被漏掉。
+- 命令黑名单默认拦截 `rm -rf /`、`git checkout -- tests/`、`git reset --hard`、`git clean -fd`、`chmod -R`、`sed -i … tests/`、`> tests/…`、`mv … tests/` 等；配置 `blocked_commands` 可追加正则。这是**防误操作层**，真正的隔离仍靠评测沙箱的文件系统权限。
+
+`session/src/repair.ts` 不再让模型「按工具语义自己判断能否重试」，只陈述事实：若该调用已执行，harness 会用账本重放记录结果；否则视为效果未知、先核对工作区。
+
+相关配置：
+
+```json
+{
+  "workspace_only": true,
+  "blocked_commands": ["npm\\s+publish"]
+}
+```
+
+`result.json.idempotency` 汇总 `recorded` / `replayed` / `blocked`；`trace.md` 时间线的状态列会出现「重放」「拦截」。
+
+测试（含 Before/After 夹具 `test/fixtures/{before,after}.jsonl`）：
+
+```bash
+node --test harness/packages/core/tool-policy/test/*.test.ts
+```
+
 ## 压缩与重试
 
 - 每次请求前测量上一条请求的体积（启发式 chars/4，中文会低估），超过阈值（`min(窗口×0.8, 窗口−输出上限−headroom)`）先裁剪超长工具结果，再摘要较早历史：保留最近约 16% 的消息预算，其余替换为一条 checkpoint 消息。整个过程写在会话日志里（`compaction/start|summary|end`），可回放。
@@ -255,7 +358,9 @@ results/T01/run-1/
 
 每条事件顶层带 `sessionId`、`seq`（会话内单调递增）与 `time`；`turn/start` 之后的事件还带 `traceId`（32 位 hex，W3C trace-id 形状），同一回合的请求头、工具调用与结束事件共用它。轨迹分析按 `(sessionId, seq)` 排序、按 `traceId` 聚合；将来接 OTLP 时分别映射为 `session.id`、`event.seq`、`trace_id`，日志字段不用改。
 
-`run/start` 紧跟 `turn/start`，写入版本四元组：`model`、`promptHash`（系统提示词 SHA-256）、`toolsetHash`（工具名、描述与 schema 的稳定 SHA-256）、`harnessGitCommit`（本仓库 HEAD，取不到时为 `unknown`）。`tool/call` 与 `tool/result` 都带 `stepIndex`（0 基）、`timestamp`（ISO-8601）、`promptTokens` / `completionTokens`；`tool/result` 另有 `durationMs` 与结构化 `error: { code, retryable, message }`。`write_file` / `edit_file` 的结果还带 `stateBefore` / `stateAfter`（路径、SHA-256、字节数）与 `unifiedDiff`。
+`run/start` 紧跟 `turn/start`，写入版本四元组：`model`、`promptHash`（系统提示词 SHA-256）、`toolsetHash`（工具名、描述与 schema 的稳定 SHA-256）、`harnessGitCommit`（本仓库 HEAD，取不到时为 `unknown`），启用时还记录 `checkpointMode`。`tool/call` 与 `tool/result` 都带 `stepIndex`（0 基）、`timestamp`（ISO-8601）、`promptTokens` / `completionTokens`；`tool/result` 另有 `durationMs`、工具名 `name`、命令类工具的 `exitCode` 与结构化 `error: { code, retryable, message }`。`write_file` / `edit_file` 的结果还带 `stateBefore` / `stateAfter`（路径、SHA-256、字节数）与 `unifiedDiff`。
+
+启用 checkpoint 后，事件流里还会出现 `checkpoint/save`（检查点 id、模式、原因、文件数、字节数）与 `checkpoint/rollback`（检查点 id、触发原因、恢复/删除数、第几次回滚）；回滚随后追加一条 `source.kind = "checkpoint-rollback"` 的 `user/message`。写工具命中幂等账本时，`tool/result` 带 `replayed: true`；被策略拦截时 `error.code = "ERR_POLICY_BLOCKED"`。
 
 同一目录下的 `traces/trace.jsonl` 是跨会话的事件镜像，每行与会话日志一致，靠 `sessionId` 区分；单机轨迹分析直接读它即可，不必逐个会话文件扫。
 
@@ -271,6 +376,7 @@ cli/
     ├── config.ts     # .env 解析、选项、eval 配置、默认值
     ├── headless.ts   # 无交互运行：退出码、result.json、超时与熔断
     ├── trace-md.ts   # trace.md：时间线 / 文件变更 / 错误
+    ├── policy.ts     # 工具策略：账本路径与路由开关装配
     ├── models.ts     # models.json：别名、地址、密钥引用
     ├── prompt.ts     # 系统提示词段落
     ├── render.ts     # 颜色、工具块、用量行

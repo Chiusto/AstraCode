@@ -26,6 +26,7 @@ export type MessageSource =
   | { kind: 'user' }
   | { kind: 'time-context' }
   | { kind: 'compact-checkpoint'; compactionId: string }
+  | { kind: 'checkpoint-rollback'; checkpointId: string }
 
 /** The envelope of the latest request: what the next request would carry. */
 export interface RequestHeader {
@@ -92,6 +93,10 @@ export interface SessionEventMap {
     durationMs: number
     promptTokens?: number
     completionTokens?: number
+    /** Tool name, copied from the matching `tool/call`; handy for joins. */
+    name?: string
+    /** Exit code for `run_tests`; the checkpoint state machine reads only this. */
+    exitCode?: number
     message: Message
     error?: { code: string; retryable: boolean; message: string; name?: string }
     stateBefore?: FileState | null
@@ -99,10 +104,33 @@ export interface SessionEventMap {
     unifiedDiff?: string
     /** Full output spilled to disk; absolute paths next to the run's trace. */
     spill?: { stdout?: string; stderr?: string; bytes: number; truncated?: boolean }
+    /** Set when the result came from the idempotency ledger instead of a run. */
+    replayed?: boolean
   }
   'request/header': RequestHeader
   'model/selection': { provider: string; model: string; alias: string }
   'cwd': { cwd: string }
+  'checkpoint/save': {
+    checkpointId: string
+    mode: 'visible_test' | 'random'
+    reason: 'tests-green' | 'random-interval'
+    turn: number
+    step: number
+    files: number
+    bytes: number
+    /** Entries whose blob already existed. */
+    reused?: number
+  }
+  'checkpoint/rollback': {
+    checkpointId: string
+    turn: number
+    step: number
+    /** 1-based count of restores in this run. */
+    rollbackIndex: number
+    reason: 'consecutive-test-failures' | 'budget-exhausted'
+    restored: number
+    removed: number
+  }
   'compaction/start': { compactionId: string; turn: number | null }
   'compaction/summary': ShadowPrice & {
     compactionId: string

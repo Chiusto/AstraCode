@@ -27,6 +27,7 @@ import { CLI_ROOT, REPO_ROOT, VERSION, parseArgs, resolveConfig } from './src/co
 import type { CliConfig, CliFlags } from './src/config.ts'
 import { EXIT_USAGE, runHeadless } from './src/headless.ts'
 import { ModelStore, applyModel } from './src/models.ts'
+import { createPolicy, sessionLedgerPath } from './src/policy.ts'
 import { createSystemPrompt } from './src/prompt.ts'
 import { createTheme, printError } from './src/render.ts'
 import { startRepl } from './src/repl.ts'
@@ -141,7 +142,10 @@ async function runOnce(state: AppState, input: string): Promise<number> {
   const started = Date.now()
   const llm = state.createLlm()
   const compaction = state.createCompaction(llm, (text) => process.stderr.write(`[compact] ${text}\n`))
-  const executor = new NativeToolExecutor({ approve: async () => true })
+  const executor = new NativeToolExecutor({
+    approve: async () => true,
+    policy: createPolicy(state.config, sessionLedgerPath(state.config.sessionDir)),
+  })
   let answer = ''
 
   try {
@@ -236,7 +240,7 @@ async function main(): Promise<void> {
   const store = ModelStore.load(config.modelsPath, { baseUrl: config.baseUrl, model: config.model })
   if (store.loadWarning) process.stderr.write(`${store.loadWarning}\n`)
 
-  const tools = createTools()
+  const tools = createTools({ testCommand: config.testCommand })
   // A headless run mirrors the event log next to result.json, not under sessions/.
   const traceMirror = config.logDir === undefined ? undefined : join(config.logDir, 'traces', 'trace.jsonl')
 

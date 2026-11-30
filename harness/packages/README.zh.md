@@ -7,7 +7,7 @@
 | 分组 | 内容 |
 |---|---|
 | [`llm/`](llm/README.zh.md) | 供应商无关的模型接口、DeepSeek 适配器、重试策略、token 估算 |
-| [`core/`](core/README.zh.md) | 会话事件日志、Agent、回合循环、工具与执行器、系统提示词 |
+| [`core/`](core/README.zh.md) | 会话事件日志、Agent、回合循环、工具与执行器、工具策略、系统提示词、工作区快照与回滚 |
 | [`compaction/`](compaction/README.zh.md) | 上下文压缩的契约、摘要引擎、工具结果裁剪、`/compact` 命令 |
 | [`context/`](context/README.zh.md) | 每步注入的时间上下文 |
 | [`util/`](util/README.zh.md) | 有界输出裁剪（工具结果、命令输出） |
@@ -20,6 +20,8 @@ llm/llm ← llm/llm-deepseek, llm/llm-retry, llm/token-meter, compaction-basic, 
 core/session ← core/agent, core/agent-loop, token-meter, llm-retry, compaction/*
 core/agent ← core/agent-loop, compaction/*
 core/tools ← core/tool-executor-native, agent-loop
+core/tool-policy ← core/tool-executor-native, cli
+core/checkpoint ← agent-loop, cli
 compaction/compaction ← compaction-basic, command-compact
 context/time-context ← agent-loop
 ```

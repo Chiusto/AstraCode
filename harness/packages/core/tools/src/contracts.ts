@@ -34,6 +34,10 @@ export interface ToolResult {
   fileChange?: FileChange
   /** Set when the full, pre-truncation output was written to disk. */
   spill?: { stdout?: string; stderr?: string; bytes: number; truncated?: boolean }
+  /** Process exit code for command-running tools; `run_tests` is judged by it alone. */
+  exitCode?: number
+  /** Set when the result came from the idempotency ledger, not from a fresh run. */
+  replayed?: boolean
 }
 
 /** Where one call may keep the full text it is about to truncate. */
@@ -55,14 +59,21 @@ export interface ToolContext {
   spill?: SpillTarget
 }
 
+/** What a call does to the workspace; drives retry, ledger and blocking. */
+export type ToolSideEffect = 'read' | 'write' | 'destructive'
+
 /** A tool the model can call. */
 export interface ToolDefinition {
   name: string
   description: string
   /** JSON Schema of the arguments object. */
   parameters: Record<string, unknown>
-  /** Requires confirmation unless the session auto-approves. */
-  mutating?: boolean
+  /** Deterministic classification used by the executor policy router. */
+  sideEffect: ToolSideEffect
+  /** One line: when this tool is the right choice. */
+  applicableWhen: string
+  /** One line: when it must not be used. */
+  prohibitedWhen: string
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<ToolResult>
 }
 
@@ -120,6 +131,8 @@ export interface ToolBatchInput {
   readonly cwd: string
   /** Trace id of the task this batch belongs to. */
   readonly traceId?: string
+  /** Position of this batch inside the turn (`turn:stepIndex`); part of the idempotency key. */
+  readonly stepScope?: string
   /** When set, each call may spill full output into `dir`. */
   readonly spill?: {
     readonly dir: string

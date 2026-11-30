@@ -20,12 +20,12 @@ export type OpenTurnCloseCause = { readonly kind: 'interrupted' } | { readonly k
 /** Model-visible wording of the synthetic error tool results, keyed by cause. */
 const CLOSER_TEXT = {
   interrupted: {
-    started: 'The tool call was interrupted after it was recorded, but no result was durably recorded. Its outcome is unknown. Decide whether to retry from the tool semantics: retry only if the operation is read-only or idempotent; if it may have side effects, first verify external state or ask the user. Do not retry blindly.',
-    notStarted: 'The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed.',
+    started: 'The tool call was recorded, but no result was durably written. If this exact call already ran, the harness replays the recorded outcome instead of executing it again; otherwise treat the effect as unknown and verify the workspace before acting.',
+    notStarted: 'The tool call was interrupted before the Harness recorded it as started, so nothing ran. Retry it if it is still needed.',
   },
   forked: {
-    started: 'The history inherited by this branch records this tool call starting but does not include its result. The parent session may have completed it after the fork point. Decide whether to retry from the tool semantics: retry only if the operation is read-only or idempotent; if it may have side effects, first verify external state or ask the user. Do not retry blindly.',
-    notStarted: 'The history inherited by this branch has no record of this tool call starting. The parent session may have executed it after the fork point. Decide whether to retry from the tool semantics: retry only if the operation is read-only or idempotent; if it may have side effects, first verify external state or ask the user. Do not retry blindly.',
+    started: 'The history inherited by this branch records this tool call starting but does not include its result. If this exact call already ran, the harness replays the recorded outcome instead of executing it again; otherwise treat the effect as unknown and verify the workspace before acting.',
+    notStarted: 'The history inherited by this branch has no record of this tool call starting, so nothing ran. Retry it if it is still needed.',
   },
 } as const
 

@@ -98,14 +98,43 @@ export function renderTraceMarkdown(
     for (const call of calls) {
       if (call.type !== 'tool/call') continue
       const result = results.get(call.data.callId)
-      const failed = result !== undefined && result.type === 'tool/result' && result.data.error !== undefined
-      const status = result === undefined ? '无结果' : failed ? '**失败**' : '成功'
+      const data = result?.type === 'tool/result' ? result.data : undefined
+      const status = data === undefined
+        ? '无结果'
+        : data.replayed === true
+          ? '重放'
+          : data.error?.code === 'ERR_POLICY_BLOCKED'
+            ? '**拦截**'
+            : data.error !== undefined ? '**失败**' : '成功'
       lines.push(
         `| ${call.data.stepIndex + 1} | ${cell(call.data.name)} | ${duration(result?.type === 'tool/result' ? result.data.durationMs : undefined)} | ${status} | ${clock(call.time)} |`,
       )
     }
   }
   lines.push('')
+
+  const checkpoints = scoped.filter(
+    (event) => event.type === 'checkpoint/save' || event.type === 'checkpoint/rollback',
+  )
+  if (checkpoints.length > 0) {
+    lines.push('## Checkpoint', '')
+    lines.push('| 时间 | 动作 | 检查点 | 说明 |')
+    lines.push('| --- | --- | --- | --- |')
+    for (const event of checkpoints) {
+      if (event.type === 'checkpoint/save') {
+        const data = (event as SessionEvent<'checkpoint/save'>).data
+        const why = data.reason === 'tests-green' ? '可见测试通过' : '随机间隔'
+        lines.push(`| ${clock(event.time)} | 保存 | ${data.checkpointId} | 第 ${data.step} 步 · ${data.files} 个文件 · ${why} |`)
+      } else if (event.type === 'checkpoint/rollback') {
+        const data = (event as SessionEvent<'checkpoint/rollback'>).data
+        const why = data.reason === 'consecutive-test-failures' ? '连续测试失败' : '步数预算'
+        lines.push(
+          `| ${clock(event.time)} | **回滚** | ${data.checkpointId} | 第 ${data.step} 步 · 恢复 ${data.restored} · 删除 ${data.removed} · ${why} |`,
+        )
+      }
+    }
+    lines.push('')
+  }
 
   const changes = scoped.filter(
     (event) => event.type === 'tool/result' && (event.data.stateBefore !== undefined || event.data.stateAfter !== undefined),

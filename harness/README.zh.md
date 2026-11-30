@@ -30,7 +30,7 @@ node harness/cli/index.ts --session <id>      # 恢复会话
 | 组 | 包 |
 |---|---|
 | `llm/` | `llm`（接口、组装、失败分类、重试策略）、`llm-deepseek`（chat/completions 流式适配器）、`llm-retry`（退避与 `llm/retry` 事件）、`token-meter`（启发式 token 估算） |
-| `core/` | `session`（事件日志 + surface + 崩溃修复）、`agent`、`agent-loop`（轮次/步骤循环）、`tools`、`tool-executor-native`、`system-prompt` |
+| `core/` | `session`（事件日志 + surface + 崩溃修复）、`agent`、`agent-loop`（轮次/步骤循环）、`tools`、`tool-executor-native`、`tool-policy`（副作用分类、幂等账本、路径/命令守卫）、`system-prompt`、`checkpoint`（工作区快照与回滚状态机） |
 | `compaction/` | `compaction`（契约与配对校验）、`compaction-basic`（压力/溢出压缩）、`compaction-tool-result-pruner`、`command-compact`（`/compact`） |
 | `context/` | `time-context`（每步时间读数） |
 | `util/` | `output-retention`（有界输出裁剪） |

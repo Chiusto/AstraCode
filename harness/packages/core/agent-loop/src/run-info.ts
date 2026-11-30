@@ -17,14 +17,16 @@ export function sha256(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex')
 }
 
-/** Stable hash of the advertised toolset: names, descriptions and schemas. */
+/** Stable hash of the advertised toolset: names, descriptions, policy and schemas. */
 export function hashToolset(tools: readonly ToolDefinition[]): string {
   const canonical = tools
     .map((tool) => ({
       name: tool.name,
       description: tool.description,
       parameters: tool.parameters,
-      mutating: tool.mutating === true,
+      sideEffect: tool.sideEffect,
+      applicableWhen: tool.applicableWhen,
+      prohibitedWhen: tool.prohibitedWhen,
     }))
     .sort((left, right) => left.name.localeCompare(right.name))
   return sha256(JSON.stringify(canonical))
@@ -36,7 +38,10 @@ let cachedCommit: string | undefined
 export function harnessGitCommit(): string {
   if (cachedCommit !== undefined) return cachedCommit
   const override = process.env.ASTRA_HARNESS_COMMIT
-  if (override !== undefined && override !== '') return (cachedCommit = override)
+  if (override !== undefined && override !== '') {
+    cachedCommit = override
+    return cachedCommit
+  }
 
   let directory = dirname(fileURLToPath(import.meta.url))
   for (let depth = 0; depth < 8; depth++) {
@@ -52,5 +57,6 @@ export function harnessGitCommit(): string {
     if (parent === directory) break
     directory = parent
   }
-  return (cachedCommit = 'unknown')
+  cachedCommit = 'unknown'
+  return cachedCommit
 }

@@ -22,6 +22,7 @@ import type { TurnEndReason } from '../../session/src/index.ts'
 import { ToolCallRecovery, createTraceId } from '../../session/src/index.ts'
 import type { ToolDefinition, ToolExecutionResult, ToolExecutor } from '../../tools/src/index.ts'
 import type { CompactionEngine } from '../../../compaction/compaction/src/index.ts'
+import type { CheckpointController } from '../../checkpoint/src/index.ts'
 import { harnessGitCommit, hashToolset, sha256 } from './run-info.ts'
 import { injectTimeContext } from '../../../context/time-context/src/index.ts'
 import type { TimeContextConfig } from '../../../context/time-context/src/index.ts'
@@ -65,6 +66,8 @@ export interface AgentLoopOptions {
   spillDir?: string
   /** Snapshot policy name recorded in `run/start`; behaviour belongs to A2. */
   checkpointMode?: string
+  /** Snapshot/rollback state machine; omitted disables both. */
+  checkpoint?: CheckpointController
   /** Overrides the retry-policy execution for a failed request. */
   retry?: (request: RetryRequest) => Promise<RetryDecision | undefined>
 }
@@ -94,14 +97,18 @@ type StepEnd = 'completed' | 'max-tokens' | 'blocked'
 const RETRYABLE_TOOL_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'OVERLOADED'])
 
 /** Normalize one tool failure into the trace error shape. */
-function structuredToolError(result: ToolExecutionResult): {
+function structuredToolError(
+  result: ToolExecutionResult,
+  toolName?: string,
+): {
   code: string
   retryable: boolean
   message: string
   name?: string
 } {
   const info = result.isError ? result.error.info : undefined
-  const code = info?.code ?? 'TOOL_ERROR'
+  // A red test run is an expected signal, not a broken tool; label it apart.
+  const code = info?.code ?? (toolName === 'run_tests' ? 'TEST_FAILED' : 'TOOL_ERROR')
   return {
     code,
     retryable: RETRYABLE_TOOL_CODES.has(code),
@@ -140,7 +147,7 @@ export async function runTurn(
   let steps = 0
   let turnEnd: TurnEndReason = { kind: 'completed' }
   let reason: TurnStopReason = 'completed'
-  let pendingError: unknown = undefined
+  let pendingError: unknown
   /** Failed tool results since the last success, across steps and tools. */
   let consecutiveToolFailures = 0
 
@@ -191,6 +198,72 @@ export async function runTurn(
       signal,
     })
     return decision !== undefined
+  }
+
+  const maxSteps = Math.max(1, options.maxSteps)
+
+  /**
+   * Let the checkpoint controller react to one finished batch, then record what
+   * it did. The controller performs its own snapshot/restore I/O; a restore is
+   * followed by one user-role notice so the model knows the files moved back.
+   */
+  const applyCheckpoint = (
+    step: number,
+    calls: readonly ToolCall[],
+    results: readonly { callId: string; result: ToolExecutionResult }[],
+  ): void => {
+    const controller = options.checkpoint
+    if (controller === undefined) return
+    const action = controller.afterToolBatch({
+      seq: session.seq,
+      turn,
+      step,
+      maxSteps,
+      results: results.map(({ callId, result }) => {
+        const name = calls.find((call) => call.id === callId)?.name ?? ''
+        return {
+          name,
+          isError: result.isError,
+          ...result.exitCode === undefined ? {} : { exitCode: result.exitCode },
+          wroteFiles: name === 'write_file' || name === 'edit_file' || name === 'run_terminal',
+        }
+      }),
+    })
+
+    if (action.kind === 'save') {
+      session.append('checkpoint/save', {
+        checkpointId: action.manifest.id,
+        mode: action.manifest.mode === 'random' ? 'random' : 'visible_test',
+        reason: action.reason,
+        turn,
+        step,
+        files: action.manifest.entries.length,
+        bytes: action.manifest.bytes,
+        ...action.manifest.reused === undefined ? {} : { reused: action.manifest.reused },
+      })
+      hooks.onNotice?.(
+        `已保存检查点 ${action.manifest.id}（${action.reason === 'tests-green' ? '可见测试全部通过' : '随机间隔'}）`,
+      )
+      return
+    }
+    if (action.kind === 'rollback') {
+      session.append('checkpoint/rollback', {
+        checkpointId: action.manifest.id,
+        turn,
+        step,
+        rollbackIndex: action.rollbackIndex,
+        reason: action.reason,
+        restored: action.restored,
+        removed: action.removed,
+      })
+      session.append('user/message', {
+        message: { role: 'user', content: controller.rollbackPrompt(action) },
+        source: { kind: 'checkpoint-rollback', checkpointId: action.manifest.id },
+      }, { surfaceOp: 'append' })
+      hooks.onNotice?.(
+        `已回滚到检查点 ${action.manifest.id}（第 ${action.rollbackIndex} 次，恢复 ${action.restored} 个文件）`,
+      )
+    }
   }
 
   const runStep = async (step: number): Promise<StepEnd | null> => {
@@ -277,6 +350,7 @@ export async function runTurn(
           signal,
           cwd: session.cwd,
           traceId,
+          stepScope: `${turn}:${step - 1}`,
           ...options.spillDir === undefined
             ? {}
             : { spill: { dir: options.spillDir, baseSeq: session.seq } },
@@ -291,21 +365,26 @@ export async function runTurn(
           timestamp: new Date().toISOString(),
           durationMs: durationMs ?? 0,
           ...usageFields,
+          ...call === undefined ? {} : { name: call.name },
+          ...result.exitCode === undefined ? {} : { exitCode: result.exitCode },
           message: {
             role: 'tool',
             tool_call_id: callId,
             content: result.isError ? `Error: ${result.content}` : result.content,
           },
-          ...result.isError ? { error: structuredToolError(result) } : {},
+          ...result.isError ? { error: structuredToolError(result, call?.name) } : {},
           ...result.fileChange === undefined ? {} : result.fileChange,
           ...result.spill === undefined ? {} : { spill: result.spill },
+          ...result.replayed === true ? { replayed: true } : {},
         }, { surfaceOp: 'append' })
         if (call !== undefined) hooks.onToolResult?.(call, result)
         // One success anywhere clears the streak: alternating failures across
         // different tools is still a dead end, so the counter is tool-agnostic.
-        if (result.isError) consecutiveToolFailures += 1
-        else consecutiveToolFailures = 0
+        // A red test run is the checkpoint policy's signal, not a broken tool.
+        if (!result.isError) consecutiveToolFailures = 0
+        else if (call?.name !== 'run_tests') consecutiveToolFailures += 1
       })
+      applyCheckpoint(step, response.toolCalls, batch.results)
       const failureLimit = options.maxToolFailures ?? 0
       if (failureLimit > 0 && consecutiveToolFailures >= failureLimit) {
         hooks.onNotice?.(`连续 ${consecutiveToolFailures} 次工具调用失败，触发熔断。`)
@@ -321,7 +400,6 @@ export async function runTurn(
 
   let ended: StepEnd | null = null
   try {
-    const maxSteps = Math.max(1, options.maxSteps)
     for (let step = 1; step <= maxSteps; step++) {
       steps = step
       signal.throwIfAborted()

@@ -24,6 +24,7 @@ import { resolvePath, VERSION } from './config.ts'
 import type { CliConfig } from './config.ts'
 import { applyModel, maskKey } from './models.ts'
 import type { ModelStore } from './models.ts'
+import { createPolicy, sessionLedgerPath } from './policy.ts'
 import { createSystemPrompt } from './prompt.ts'
 import { readSecret } from './secret.ts'
 import {
@@ -209,7 +210,10 @@ export function startRepl(state: AppState): void {
     systemPrompt = createSystemPrompt(state.config, state.tools)
   }
 
-  const executor = new NativeToolExecutor({ approve: (tool, call) => approve(tool.name, call.arguments) })
+  const executor = new NativeToolExecutor({
+    approve: (tool, call) => approve(tool.name, call.arguments),
+    policy: createPolicy(state.config, sessionLedgerPath(state.config.sessionDir)),
+  })
 
   const hooks: TurnHooks = {
     onThinking: () => waiting.start('思考中'),
@@ -637,7 +641,7 @@ export function startRepl(state: AppState): void {
       case '/tools':
         process.stdout.write('\n')
         for (const tool of state.tools) {
-          const tag = tool.mutating ? theme.yellow(' [需确认]') : ''
+          const tag = tool.sideEffect === 'read' ? '' : theme.yellow(' [需确认]')
           process.stdout.write(`  ${theme.cyan(tool.name)}${tag}  ${theme.gray(clipLine(tool.description, 90))}\n`)
         }
         process.stdout.write('\n')

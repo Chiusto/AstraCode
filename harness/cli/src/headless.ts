@@ -15,9 +15,11 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import { runExclusive } from '../../packages/core/agent/src/index.ts'
 import { harnessGitCommit } from '../../packages/core/agent-loop/src/run-info.ts'
 import { runTurn } from '../../packages/core/agent-loop/src/index.ts'
+import { WorkspaceCheckpointController, WorkspaceStore } from '../../packages/core/checkpoint/src/index.ts'
 import type { SessionEvent } from '../../packages/core/session/src/index.ts'
 import { NativeToolExecutor } from '../../packages/core/tool-executor-native/src/index.ts'
 import { createSystemPrompt } from './prompt.ts'
+import { createPolicy, runLedgerPath } from './policy.ts'
 import type { AppState } from './repl.ts'
 import { renderTraceMarkdown } from './trace-md.ts'
 
@@ -50,6 +52,8 @@ interface RunRecord {
   usage: { input: number; output: number }
   files_changed: string[]
   limits: { max_steps: number; timeout_ms: number; max_tool_failures: number }
+  checkpoints: { saved: number; rolled_back: number; last_id: string | null }
+  idempotency: { recorded: number; replayed: number; blocked: number }
   error: string | null
 }
 
@@ -99,9 +103,32 @@ export async function runHeadless(state: AppState, options: HeadlessOptions): Pr
   const toolOutputDir = join(options.logDir, 'tool-output')
   mkdirSync(toolOutputDir, { recursive: true })
 
+  // Snapshots live beside the trace, outside the workspace; the store also
+  // excludes the log directory in case a caller nests one inside the other.
+  if (config.checkpointMode !== 'none' && config.testCommand === undefined) {
+    process.stderr.write('[note] 未配置 test_command，run_tests 不会注册，checkpoint 不会产生快照。\n')
+  }
+  const checkpoint = config.checkpointMode === 'none'
+    ? undefined
+    : new WorkspaceCheckpointController({
+        store: new WorkspaceStore({
+          root: config.cwd,
+          checkpointDir: join(options.logDir, 'checkpoints'),
+          excludeRoots: [options.logDir],
+        }),
+        policy: {
+          mode: config.checkpointMode,
+          maxRollbacks: config.maxRollbacks,
+          failureThreshold: config.testFailureThreshold,
+          editInterval: config.checkpointInterval,
+          maxSteps: config.maxSteps,
+        },
+      })
+
   const llm = state.createLlm()
   const compaction = state.createCompaction(llm, (text) => process.stderr.write(`[compact] ${text}\n`))
-  const executor = new NativeToolExecutor({ approve: async () => true })
+  const policy = createPolicy(config, runLedgerPath(options.logDir))
+  const executor = new NativeToolExecutor({ approve: async () => true, policy })
   const controller = new AbortController()
 
   let status: RunStatus = 'error'
@@ -141,6 +168,7 @@ export async function runHeadless(state: AppState, options: HeadlessOptions): Pr
         maxToolFailures: config.maxToolFailures,
         spillDir: toolOutputDir,
         checkpointMode: config.checkpointMode,
+        checkpoint,
       },
       {
         onText: (chunk) => {
@@ -209,6 +237,7 @@ export async function runHeadless(state: AppState, options: HeadlessOptions): Pr
     clearTimeout(timer)
     if (traceId === '') traceId = lastTraceId(state.session.events())
     const finishedAt = Date.now()
+    const checkpointSummary = checkpoint?.summary()
     // Both files are written synchronously in this block: the audit trail is
     // complete before the caller exits, so a crash cannot truncate it.
     try {
@@ -233,6 +262,12 @@ export async function runHeadless(state: AppState, options: HeadlessOptions): Pr
           timeout_ms: config.timeoutMs,
           max_tool_failures: config.maxToolFailures,
         },
+        checkpoints: {
+          saved: checkpointSummary?.saved ?? 0,
+          rolled_back: checkpointSummary?.rolledBack ?? 0,
+          last_id: checkpointSummary?.lastId ?? null,
+        },
+        idempotency: executor.stats(),
         error: errorMessage,
       }
       writeFileSync(resultPath, `${JSON.stringify(record, null, 2)}\n`, 'utf8')

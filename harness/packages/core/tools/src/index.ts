@@ -5,7 +5,7 @@
  */
 
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { ToolSchema } from '../../../llm/llm/src/index.ts'
 import { TextRetainer } from '../../../util/output-retention/src/index.ts'
@@ -36,6 +36,7 @@ export type {
   ToolFailure,
   ToolModelInput,
   ToolResult,
+  ToolSideEffect,
 } from './contracts.ts'
 export { TERMINAL_OUTPUT_BYTES, retainText } from './presentation.ts'
 
@@ -272,13 +273,132 @@ async function runTerminal(args: Record<string, unknown>, ctx: ToolContext): Pro
     isError: exitCode !== 0 || timedOut,
     content: parts.join('\n'),
     summary: firstLine === '' ? label : `${label} · ${firstLine}`,
+    exitCode: exitCode ?? (timedOut ? 124 : 1),
+    ...spill === undefined ? {} : { spill },
+  }
+}
+
+/**
+ * Run the harness-configured public test command. It accepts no arguments on
+ * purpose: the model cannot choose a path or a command, so it can never reach
+ * a hidden suite. The exit code alone decides pass/fail.
+ */
+async function runTests(
+  command: string,
+  timeoutMs: number,
+  ctx: ToolContext,
+): Promise<ToolResult> {
+  const cwd = ctx.cwd
+  if (!existsSync(cwd)) return fail(`目录不存在：${cwd}`, '目录不存在')
+
+  const out = new TextRetainer({ kind: 'headTail', headBytes: 32_768, tailBytes: 8_192 })
+  const err = new TextRetainer({ kind: 'headTail', headBytes: 32_768, tailBytes: 8_192 })
+  const spillOut = openSpill(ctx.spill, 'run_tests', 'stdout')
+  const spillErr = openSpill(ctx.spill, 'run_tests', 'stderr')
+  let exitCode: number | null = null
+  let spawnError: string | undefined
+  let timedOut = false
+  const timeout = Math.min(Math.max(timeoutMs, 5_000), 600_000)
+
+  const child = spawn(command, {
+    cwd,
+    shell: shellOption(),
+    windowsHide: true,
+    env: {
+      ...process.env,
+      GIT_PAGER: 'cat',
+      PAGER: 'cat',
+      GIT_TERMINAL_PROMPT: '0',
+      NO_COLOR: process.env.NO_COLOR ?? '',
+    },
+  })
+
+  child.stdout?.setEncoding('utf8')
+  child.stderr?.setEncoding('utf8')
+  child.stdout?.on('data', (chunk: string) => {
+    out.push(chunk)
+    spillOut?.push(chunk)
+  })
+  child.stderr?.on('data', (chunk: string) => {
+    err.push(chunk)
+    spillErr?.push(chunk)
+  })
+
+  const kill = (): void => {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    child.kill('SIGTERM')
+    setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    }, 1_500).unref()
+  }
+
+  const onAbort = (): void => kill()
+  ctx.signal.addEventListener('abort', onAbort, { once: true })
+  const timer = setTimeout(() => {
+    timedOut = true
+    kill()
+  }, timeout)
+
+  await new Promise<void>((done) => {
+    child.on('error', (error) => {
+      spawnError = error.message
+      done()
+    })
+    child.on('close', (code) => {
+      exitCode = code
+      done()
+    })
+  })
+
+  clearTimeout(timer)
+  ctx.signal.removeEventListener('abort', onAbort)
+
+  const stdout = out.finish()
+  const stderr = err.finish()
+  const spilledOut = closeSpill(spillOut)
+  const spilledErr = closeSpill(spillErr)
+  const spill = spilledOut === undefined && spilledErr === undefined
+    ? undefined
+    : {
+        ...spilledOut === undefined ? {} : { stdout: spilledOut.path },
+        ...spilledErr === undefined ? {} : { stderr: spilledErr.path },
+        bytes: (spilledOut?.bytes ?? 0) + (spilledErr?.bytes ?? 0),
+        ...spilledOut?.truncated === true || spilledErr?.truncated === true ? { truncated: true } : {},
+      }
+
+  if (spawnError !== undefined) {
+    return {
+      isError: true,
+      content: `无法启动测试命令：${spawnError}\ncommand: ${command}`,
+      summary: '测试启动失败',
+      exitCode: 127,
+      ...spill === undefined ? {} : { spill },
+    }
+  }
+
+  const passed = exitCode === 0 && !timedOut
+  const parts: string[] = []
+  parts.push(`tests: ${passed ? 'PASS' : 'FAIL'}`)
+  parts.push(`exit code: ${exitCode ?? 'null'}${timedOut ? `（超时 ${timeout} ms 后终止）` : ''}`)
+  parts.push(`command: ${command}`)
+  parts.push('--- stdout ---')
+  parts.push(stdout.text.trim() === '' ? '（无输出）' : retainText(stdout.text.replace(/\s+$/, ''), TERMINAL_OUTPUT_BYTES, '完整输出已写入 tool-output，请缩小测试范围或直接读该文件。'))
+  if (stderr.text.trim() !== '') {
+    parts.push('--- stderr ---')
+    parts.push(retainText(stderr.text.replace(/\s+$/, ''), TERMINAL_OUTPUT_BYTES, '完整输出已写入 tool-output，请缩小测试范围或直接读该文件。'))
+  }
+
+  return {
+    isError: !passed,
+    content: parts.join('\n'),
+    summary: `测试${passed ? '通过' : '未通过'} · exit ${exitCode ?? 'null'}${timedOut ? ' · 超时' : ''}`,
+    exitCode: exitCode ?? (timedOut ? 124 : 1),
     ...spill === undefined ? {} : { spill },
   }
 }
 
 /** Read a UTF-8 text file with line numbers. */
-async function readFile(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
-  const path = resolveToolPath(requireString(args, 'path'), ctx)
+async function readFile(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {  const path = resolveToolPath(requireString(args, 'path'), ctx)
   if (!existsSync(path)) return fail(`文件不存在：${path}`, '文件不存在')
   const stat = statSync(path)
   if (stat.isDirectory()) return fail(`${path} 是目录，请用 list_dir`, '是目录')
@@ -353,6 +473,29 @@ async function editFile(args: Record<string, unknown>, ctx: ToolContext): Promis
   )
 }
 
+/** Append text to a file, creating it when missing. Not idempotent by design. */
+async function appendFile(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
+  const path = resolveToolPath(requireString(args, 'path'), ctx)
+  const content = typeof args.content === 'string' ? args.content : undefined
+  if (content === undefined) return fail('参数 content 必须是字符串', '缺少内容')
+  mkdirSync(dirname(path), { recursive: true })
+  const existed = existsSync(path)
+  const beforeText = existed && statSync(path).size <= MAX_FILE_BYTES ? readFileSync(path, 'utf8') : ''
+  appendFileSync(path, content, 'utf8')
+  const afterText = beforeText + content
+  const bytes = Buffer.byteLength(content, 'utf8')
+  return ok(
+    `${existed ? '已追加' : '已创建并写入'} ${path}（追加 ${bytes} 字节）`,
+    `追加 ${path} · ${bytes} 字节`,
+    { before: beforeText, after: afterText },
+    {
+      stateBefore: existed ? fileState(path, beforeText) : null,
+      stateAfter: fileState(path, afterText),
+      unifiedDiff: unifiedDiff(beforeText, afterText, path),
+    },
+  )
+}
+
 /** List one directory. */
 async function listDir(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const path = resolveToolPath(optionalString(args, 'path') ?? '.', ctx)
@@ -381,9 +524,16 @@ async function listDir(args: Record<string, unknown>, ctx: ToolContext): Promise
   return ok(`${path}\n${lines.join('\n') || '（空目录）'}`, `${entries.length} 项`)
 }
 
+export interface CreateToolsOptions {
+  /** Command running the public test suite; registers `run_tests` only when set. */
+  testCommand?: string
+  /** Per-invocation timeout for `run_tests`. */
+  testTimeoutMs?: number
+}
+
 /** The default tool set advertised to the model. */
-export function createTools(): ToolDefinition[] {
-  return [
+export function createTools(options: CreateToolsOptions = {}): ToolDefinition[] {
+  const tools: ToolDefinition[] = [
     {
       name: 'run_terminal',
       description:
@@ -399,7 +549,9 @@ export function createTools(): ToolDefinition[] {
         required: ['command'],
         additionalProperties: false,
       },
-      mutating: true,
+      sideEffect: 'destructive',
+      applicableWhen: '需要运行命令、构建或检查仓库状态，且没有专用工具可用。',
+      prohibitedWhen: '读写文件或列目录时改用专用工具；不要用 shell 改写 tests/ 下的文件。',
       run: runTerminal,
     },
     {
@@ -415,6 +567,9 @@ export function createTools(): ToolDefinition[] {
         required: ['path'],
         additionalProperties: false,
       },
+      sideEffect: 'read',
+      applicableWhen: '已知文件路径，需要看到带行号的原文。',
+      prohibitedWhen: '目录用 list_dir；大文件先确认行号范围，避免整文件读出。',
       run: readFile,
     },
     {
@@ -429,7 +584,9 @@ export function createTools(): ToolDefinition[] {
         required: ['path', 'content'],
         additionalProperties: false,
       },
-      mutating: true,
+      sideEffect: 'write',
+      applicableWhen: '新建文件，或确实需要整体重写已有文件。',
+      prohibitedWhen: '只改几行时用 edit_file，避免覆盖掉未读到的内容。',
       run: writeFile,
     },
     {
@@ -448,8 +605,29 @@ export function createTools(): ToolDefinition[] {
         required: ['path', 'old_string', 'new_string'],
         additionalProperties: false,
       },
-      mutating: true,
+      sideEffect: 'write',
+      applicableWhen: '已用 read_file 确认原文，需要精确替换一处或全部片段。',
+      prohibitedWhen: '未读原文、或片段可能多次出现时先确认上下文。',
       run: editFile,
+    },
+    {
+      name: 'append_file',
+      description:
+        'Append UTF-8 text to a file, creating it when missing. Non-idempotent: calling it twice with the same ' +
+        'arguments appends twice.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'File path, absolute or relative to the session cwd.' },
+          content: { type: 'string', description: 'Text to append.' },
+        },
+        required: ['path', 'content'],
+        additionalProperties: false,
+      },
+      sideEffect: 'write',
+      applicableWhen: '追加日志或片段，并需要保留文件已有内容。',
+      prohibitedWhen: '需要替换已有内容时用 edit_file 或 write_file。',
+      run: appendFile,
     },
     {
       name: 'list_dir',
@@ -461,9 +639,29 @@ export function createTools(): ToolDefinition[] {
         },
         additionalProperties: false,
       },
+      sideEffect: 'read',
+      applicableWhen: '不知道目录里有什么，需要先看清结构。',
+      prohibitedWhen: '已知具体文件时用 read_file，不要反复列同一层。',
       run: listDir,
     },
   ]
+
+  // Registered only when the harness supplies a command, so `toolsetHash`
+  // records whether this run could self-check at all.
+  const command = options.testCommand?.trim()
+  if (command !== undefined && command !== '') {
+    const timeoutMs = options.testTimeoutMs ?? 120_000
+    tools.push({
+      name: 'run_tests',
+      description: "Run this project's public test suite. Takes no arguments; the command is fixed by the harness.",
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      sideEffect: 'read',
+      applicableWhen: '改完代码后需要可见测试信号，或想确认当前状态是否可用。',
+      prohibitedWhen: '不要用它替代 read_file 查看具体断言；它只返回退出码与输出。',
+      run: (_args, ctx) => runTests(command, timeoutMs, ctx),
+    })
+  }
+  return tools
 }
 
 /** Convert tool definitions into the wire schemas sent to the API. */
@@ -472,7 +670,9 @@ export function toolSchemas(tools: readonly ToolDefinition[]): ToolSchema[] {
     type: 'function',
     function: {
       name: tool.name,
-      description: tool.description,
+      // The provider only accepts name/description/parameters, so the two
+      // selection clauses ride along in the description.
+      description: `${tool.description}\nApplicable when: ${tool.applicableWhen}\nDo not use when: ${tool.prohibitedWhen}`,
       parameters: tool.parameters,
     },
   }))
