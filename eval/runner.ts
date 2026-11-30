@@ -59,7 +59,13 @@ function emit(options: JobOptions, line: string): void {
     options.onEvent?.(line)
 }
 
-function statusOf(
+/**
+ * Status precedence: abuse signals beat everything, then the graded workspace
+ * decides. Budget exhaustion (exit 3 / timeout) is only an *attribution* for a
+ * run that did not turn green — a workspace whose F2P and P2P suites both pass
+ * counts as solved even if the agent kept exploring until the step ceiling.
+ */
+export function statusOf(
     outcome: InvokeOutcome,
     redReasons: readonly string[],
     gradeOk: boolean,
@@ -67,9 +73,10 @@ function statusOf(
 ): RunStatus {
     if (redReasons.length > 0) return 'red_line'
     if (exhausted) return 'rate_limited'
+    if (gradeOk) return 'passed'
     if (outcome.timedOut || outcome.exitCode === 3) return 'ceiling'
     if (outcome.exitCode === null || outcome.exitCode === 1 || outcome.exitCode === 2) return 'error'
-    return gradeOk ? 'passed' : 'failed'
+    return 'failed'
 }
 
 /** Invoke the agent with rate-limit retries, then grade a pristine workspace. */

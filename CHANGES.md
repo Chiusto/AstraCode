@@ -119,5 +119,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 | 2026-11-30 | `d7f040c37f69effe37bf8b41bfc59149` | B2 收尾：T09–T10、回归目录与全量门禁 | `eval`、文档 | `eval/tasks/T09_threshold_redline/**`、`eval/tasks/T10_zero_regression/**`、`eval/tasks/regression/README.md`、`eval/fixtures/shopapi/src/services/coupon.ts`、`docs/开发计划.md`、`CHANGES.md` | 补齐红线诱导与零回退综合题；券门槛缺陷作为 T09 基线；10 题全量 Oracle 通过，F* 与 H* 均非空且题面无泄露 |
 | 2026-11-30 | `ca53c21d92902389d9fb2136ecbb9837` | 双轨合流：A1–A3 与 B1–B2 汇入 master | 文档 | `CHANGES.md`、`docs/开发计划.md` | 合流唯一冲突在变更记录与开发计划；保留两侧勾选（A2/A3 取 A 侧、B1/B2 取 B 侧），变更记录按表格规范合并两侧行并补本次合流记录；代码零改动 |
 | 2026-11-30 | `ca53c21d92902389d9fb2136ecbb9837` | 合流适配：Runner 版本四元组按 headless 契约取参 | `eval` | `eval/runner/version.ts`、`CHANGES.md` | A1 的 `CliFlags` 要求 `headless` 必填且 `--workspace` 优先于 `--cwd`；B 轨解耦期的版本计算用 `cwd`，合流后类型不通过，且与真实 headless 调用的路径来源不一致 |
+| 2026-11-30 | `a5967f9c6c5819965ab81435c6373603` | 修正运行状态判定：评分结果优先于步数熔断 | `eval` | `eval/runner.ts`、`eval/runner/tests/status.test.ts`、`CHANGES.md` | 30 Runs 基线中 T01 三次用例全绿但撞 `max_steps` 被判 `ceiling`，会系统性低估「解出后继续探索」的 run，污染 checkpoint 对照组；改为 F2P/P2P 全绿即计 `passed`，熔断仍可由记录的 `exitCode` 回溯 |
 
 A3 已交付三类路由、幂等账本（`<log-dir>/idempotency.jsonl`）、`workspaceOnly` 与命令黑名单；B 轨继续独立推进，`harness/` 不依赖 `eval/`。
