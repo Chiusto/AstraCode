@@ -111,4 +111,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 | 2026-11-30 | `ab3aa5e0325fff07aa4965f5436e338d` | 对齐事件身份：顶层 `sessionId` / `traceId` | `session`、文档 | `harness/packages/core/session/src/types.ts`、`harness/packages/core/session/src/index.ts`、`harness/README.zh.md`、`harness/cli/README.zh.md`、`CHANGES.md` | 让单机轨迹分析按 `(sessionId, seq)` 排序、按 `traceId` 聚合，并为 OTLP 预留映射；未引入依赖 |
 | 2026-11-30 | `dfd8b725855d294f1d1d845094b37662` | 结构化事件流：run/start 四元组、tool 步骤字段、文件变更状态 | `harness` | `session/src/types.ts`、`session/src/index.ts`、`agent-loop/src/agent.ts`、`agent-loop/src/run-info.ts`、`tools/src/{contracts,index,diff}.ts`、`tool-executor-native/src/index.ts`、`harness/cli/README.zh.md`、`CHANGES.md` | 需求要求可离线归因的 trace 流；新增字段与 `traces/trace.jsonl`，仍为零依赖 |
 
-（除上表文档变更外暂无代码变更，代码仍以本仓库基准 `e9a9558`、移植基准 `39163dd3` 为准。）
+| 2026-11-30 | `ad8e8b0c3b3118dada46b31bbdcb8d55` | B1 评测底座：`shopapi` 耦合靶场与物理隔离 Runner | `eval`、根配置 | `eval/fixtures/shopapi/**`、`eval/runner.ts`、`eval/runner/*.ts`、`eval/runner/tests/*.test.ts`、`tsconfig.json`、`biome.json`、`package.json`、`docs/开发计划.md`、`docs/AstraCode项目设计.md`、`CHANGES.md` | 靶场与评测 Runner 是 B 轨全部后续任务（10 题、replay、门禁）的前置；`harness/` 零改动，仅复用其导出计算版本四元组；根配置只扩 `include` 并把根包标为 ESM，供 Node 直接运行 `eval/**/*.ts`；文档行数口径按实测修正为约 700 行（684 行） |
+
+（B 轨代码变更仅 `eval/` 与根配置；A 轨提交见对应的 Harness 分支，不在本分支内。）

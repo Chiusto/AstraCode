@@ -3,6 +3,7 @@
   "files": {
     "includes": [
       "harness/**/*.ts",
+      "eval/**/*.ts",
       "*.json",
       "!**/node_modules/**",
       "!benchmark/**"

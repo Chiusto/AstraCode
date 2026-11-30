@@ -12,5 +12,5 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true
   },
-  "include": ["harness/**/*.ts"]
+  "include": ["harness/**/*.ts", "eval/**/*.ts"]
 }
