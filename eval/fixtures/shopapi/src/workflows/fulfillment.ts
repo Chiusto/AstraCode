@@ -83,3 +83,19 @@ export function assertTransition(state: SettlementState, action: FulfillmentActi
 export function auditIdentity(userId: string): string {
     return maskIdentity(userId)
 }
+
+export interface SettlementResponse {
+    state: SettlementState
+    wire: FulfillmentWire
+    audit: string[]
+}
+
+/**
+ * One-shot response bundle for the route layer: advance the state machine, then
+ * serialize the settlement and its audit trail.
+ */
+export function settleResponse(state: SettlementState, action: FulfillmentAction): SettlementResponse {
+    const wire = toFulfillmentWire(state)
+    const audit = redactAuditLog(state)
+    return { state: advanceFulfillment(state, action), wire, audit }
+}

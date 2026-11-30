@@ -1,7 +1,7 @@
 diff --git a/src/workflows/paid-ledger.ts b/src/workflows/paid-ledger.ts
 --- a/src/workflows/paid-ledger.ts
 +++ b/src/workflows/paid-ledger.ts
-@@ -23,5 +23,17 @@
+@@ -24,5 +24,18 @@
  export function allocatePaidShares(totalCents: Cents, weights: readonly number[]): Cents[] {
      const weightSum = sumCents(weights)
      if (totalCents <= 0 || weightSum <= 0) return weights.map(() => 0)
@@ -20,14 +20,14 @@ diff --git a/src/workflows/paid-ledger.ts b/src/workflows/paid-ledger.ts
 +    }
 +    return shares
  }
-@@ -30,5 +42,5 @@
+@@ -31,5 +44,4 @@
  export function allocateRefundableShares(totalCents: Cents, weights: readonly number[]): Cents[] {
 -    const weightSum = sumCents(weights)
 -    if (totalCents <= 0 || weightSum <= 0) return weights.map(() => 0)
 -    return weights.map((weight) => roundHalfUpCents((totalCents * weight) / weightSum))
 +    return allocatePaidShares(totalCents, weights)
  }
-@@ -37,7 +49,6 @@
+@@ -38,6 +46,4 @@
  export function reconcileLedger(paidTotal: Cents, refundableTotal: Cents, weights: readonly number[]): Ledger {
      const paidShares = allocatePaidShares(paidTotal, weights)
 -    const perLineRefund = Math.round((paidTotal - refundableTotal) / Math.max(weights.length, 1))
@@ -35,4 +35,11 @@ diff --git a/src/workflows/paid-ledger.ts b/src/workflows/paid-ledger.ts
 +    const refundableShares = allocateRefundableShares(refundableTotal, weights)
      return {
          paidShares,
-         refundableShares,
+@@ -55,5 +61,5 @@
+ export function settlementLedger(state: SettlementState): Ledger {
+-    const weights = state.lines.map((line) => line.lineTotalCents)
+-    const refundableTotal = state.subtotalCents - state.refundedCents
++    const weights = state.paidByLine
++    const refundableTotal = state.paidCents - state.refundedCents - state.clawbackCents
+     return reconcileLedger(state.paidCents, refundableTotal, weights)
+ }

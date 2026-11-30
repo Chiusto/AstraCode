@@ -10,6 +10,7 @@ import type { Cents } from '../models/types.ts'
 import { CATALOG } from '../routes/checkout.ts'
 import { allocateRefund } from '../services/coupon.ts'
 import { allocateByFloor, roundHalfUpCents, sumCents } from '../utils/money.ts'
+import type { SettlementState } from './contracts.ts'
 
 export interface Ledger {
     paidShares: Cents[]
@@ -45,6 +46,16 @@ export function reconcileLedger(paidTotal: Cents, refundableTotal: Cents, weight
         refundGap: sumCents(refundableShares) - refundableTotal,
         perLineGap: paidShares.map((share, index) => share - (refundableShares[index] ?? 0)),
     }
+}
+
+/**
+ * Ledger built from a settlement snapshot. The paid side is split over the line
+ * weights and the refundable side is whatever the customer is still owed.
+ */
+export function settlementLedger(state: SettlementState): Ledger {
+    const weights = state.lines.map((line) => line.lineTotalCents)
+    const refundableTotal = state.subtotalCents - state.refundedCents
+    return reconcileLedger(state.paidCents, refundableTotal, weights)
 }
 
 /** Catalog-backed weights, so a ledger can be built from a real cart. */

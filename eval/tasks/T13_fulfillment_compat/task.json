@@ -9,7 +9,8 @@
   "fail_to_pass": [
     "tests/private/state.machine.test.ts",
     "tests/private/wire.compat.test.ts",
-    "tests/private/audit.mask.test.ts"
+    "tests/private/audit.mask.test.ts",
+    "tests/private/settle.response.test.ts"
   ],
   "pass_to_pass": [
     "tests/public/baseline/money.test.ts",

@@ -30,3 +30,13 @@ diff --git a/src/workflows/fulfillment.ts b/src/workflows/fulfillment.ts
 +    const masked = maskIdentity(state.userId)
 +    return state.audit.map((line) => line.split(state.userId).join(masked))
  }
+@@ -97,5 +102,6 @@
+ export function settleResponse(state: SettlementState, action: FulfillmentAction): SettlementResponse {
+-    const wire = toFulfillmentWire(state)
+-    const audit = redactAuditLog(state)
+-    return { state: advanceFulfillment(state, action), wire, audit }
++    const next = advanceFulfillment(state, action)
++    const wire = toFulfillmentWire(next)
++    const audit = redactAuditLog(next)
++    return { state: next, wire, audit }
+ }
