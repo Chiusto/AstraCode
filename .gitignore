@@ -8,8 +8,6 @@ runs/
 benchmark/datasets/
 # nodejs dependency
 node_modules
-package-lock.json
-package.json
 
 # 个人待办笔记，不入库
 /TODO.md
@@ -17,4 +15,7 @@ package.json
 
 # 会话导出记录（含密钥痕迹），不入库
 /session-record-*.md
+
+# 评测产物（每轮 Run 的轨迹、result.json 与 summary.json），不入库
+eval/jobs/
 
