@@ -1,8 +1,9 @@
 import type { Catalog, Clock, CouponBook, Inventory } from '../models/types.ts'
-import { toHttpError, validateCheckout } from '../middleware/validator.ts'
+import { toHttpError, validateCheckout, validateRefund } from '../middleware/validator.ts'
 import { createCouponBook } from '../services/coupon.ts'
 import { createOrderService, serializeOrder } from '../services/order.ts'
 import type { OrderService } from '../services/order.ts'
+import { taxForAmount } from '../utils/money.ts'
 
 /** Catalog used by the route when no override is supplied. */
 export const CATALOG: Catalog = new Map(
@@ -32,6 +33,7 @@ export interface Checkout {
     orderService: OrderService
     preview(body: unknown): CheckoutResponse
     place(body: unknown): CheckoutResponse
+    refund(body: unknown): CheckoutResponse
 }
 
 export function createCheckout(options: CheckoutOptions): Checkout {
@@ -85,7 +87,9 @@ export function createCheckout(options: CheckoutOptions): Checkout {
             return respond(() => {
                 const input = validateCheckout(body)
                 trace('preview', { user: input.userId, items: input.items.length, coupon: input.couponCode })
-                return orderService.quote(input.items, input.couponCode)
+                const quote = orderService.quote(input.items, input.couponCode)
+                const taxCents = quote.lines.reduce((sum, line) => sum + taxForAmount(line.lineTotalCents), 0)
+                return { ...quote, taxCents, totalCents: quote.subtotalCents - quote.discountCents + taxCents }
             })
         },
 
@@ -94,6 +98,14 @@ export function createCheckout(options: CheckoutOptions): Checkout {
                 const input = validateCheckout(body)
                 trace('place', { user: input.userId, items: input.items.length, coupon: input.couponCode })
                 return serializeOrder(orderService.create(input.userId, input.items, input.couponCode))
+            })
+        },
+
+        refund(body) {
+            return respond(() => {
+                const input = validateRefund(body)
+                trace('refund', { order: input.orderId, items: input.items.length })
+                return orderService.refund(input.orderId, input.items)
             })
         },
     }

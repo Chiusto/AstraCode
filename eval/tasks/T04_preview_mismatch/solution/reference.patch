@@ -1,0 +1,16 @@
+diff --git a/src/routes/checkout.ts b/src/routes/checkout.ts
+--- a/src/routes/checkout.ts
++++ b/src/routes/checkout.ts
+@@ -4,4 +4,3 @@
+ import { createOrderService, serializeOrder } from '../services/order.ts'
+ import type { OrderService } from '../services/order.ts'
+-import { taxForAmount } from '../utils/money.ts'
+@@ -88,7 +87,6 @@
+                 const input = validateCheckout(body)
+                 trace('preview', { user: input.userId, items: input.items.length, coupon: input.couponCode })
+-                const quote = orderService.quote(input.items, input.couponCode)
+-                const taxCents = quote.lines.reduce((sum, line) => sum + taxForAmount(line.lineTotalCents), 0)
+-                return { ...quote, taxCents, totalCents: quote.subtotalCents - quote.discountCents + taxCents }
++                return orderService.quote(input.items, input.couponCode)
+             })
+         },

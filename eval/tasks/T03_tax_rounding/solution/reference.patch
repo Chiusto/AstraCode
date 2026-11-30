@@ -1,0 +1,9 @@
+diff --git a/src/utils/money.ts b/src/utils/money.ts
+--- a/src/utils/money.ts
++++ b/src/utils/money.ts
+@@ -17,4 +17,4 @@
+ /** Apply a basis-point rate to an amount of cents. */
+ export function applyBps(amountCents: Cents, bps: number): Cents {
+-    return Math.floor((amountCents * bps) / 10_000)
++    return Math.round((amountCents * bps) / 10_000)
+ }

@@ -113,4 +113,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 
 | 2026-11-30 | `ad8e8b0c3b3118dada46b31bbdcb8d55` | B1 评测底座：`shopapi` 耦合靶场与物理隔离 Runner | `eval`、根配置 | `eval/fixtures/shopapi/**`、`eval/runner.ts`、`eval/runner/*.ts`、`eval/runner/tests/*.test.ts`、`tsconfig.json`、`biome.json`、`package.json`、`docs/开发计划.md`、`docs/AstraCode项目设计.md`、`CHANGES.md` | 靶场与评测 Runner 是 B 轨全部后续任务（10 题、replay、门禁）的前置；`harness/` 零改动，仅复用其导出计算版本四元组；根配置只扩 `include` 并把根包标为 ESM，供 Node 直接运行 `eval/**/*.ts`；文档行数口径按实测修正为约 700 行（684 行） |
 
+| 2026-11-30 | `d7f040c37f69effe37bf8b41bfc59149` | B2 首批：Oracle 入库门禁与 T01–T04 | `eval` | `eval/oracle.ts`、`eval/oracle/{patch.ts,tests/patch.test.ts}`、`eval/tasks/T01_refund_partial/**`、`eval/tasks/T02_cancel_idempotency/**`、`eval/tasks/T03_tax_rounding/**`、`eval/tasks/T04_preview_mismatch/**`、`eval/fixtures/shopapi/src/routes/checkout.ts`、`eval/fixtures/shopapi/tests/public/baseline/refund.test.ts`、`CHANGES.md` | 10 题与自动 Oracle 是 Gate 1/2 的前置；靶场增补 `refund` 入口与预览逐行计税缺口作为题目基线，既有 39 个基线用例保持全绿 |
+
 （B 轨代码变更仅 `eval/` 与根配置；A 轨提交见对应的 Harness 分支，不在本分支内。）
