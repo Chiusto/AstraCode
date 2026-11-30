@@ -12,10 +12,13 @@ import type { VersionTuple } from './types.ts'
 export function resolveVersionTuple(workspace: string, model: string): VersionTuple {
     const config = resolveConfig({
         model,
-        cwd: workspace,
+        // Mirror the headless invocation: `--workspace` is what the CLI receives,
+        // so the prompt hash covers the same path a real run would see.
+        workspace,
         yes: true,
         ask: false,
         repl: false,
+        headless: true,
         help: false,
         version: false,
     })
