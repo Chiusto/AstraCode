@@ -84,14 +84,20 @@ const FUNCTION_PATTERNS: readonly RegExp[] = [
 
 const NOT_FUNCTION = new Set(['if', 'for', 'while', 'switch', 'catch', 'return', 'function'])
 
+/** Function name declared on this single line, or null. Shared by Oracle anchors and replay. */
+export function functionNameAt(line: string): string | null {
+    for (const pattern of FUNCTION_PATTERNS) {
+        const name = pattern.exec(line)?.[1]
+        if (name !== undefined && !NOT_FUNCTION.has(name)) return name
+    }
+    return null
+}
+
 /** Nearest enclosing function name above a 1-based line, or null. */
 export function enclosingFunction(lines: readonly string[], lineNumber: number): string | null {
     for (let index = Math.min(lineNumber, lines.length) - 1; index >= 0; index--) {
-        const line = lines[index] ?? ''
-        for (const pattern of FUNCTION_PATTERNS) {
-            const name = pattern.exec(line)?.[1]
-            if (name !== undefined && !NOT_FUNCTION.has(name)) return name
-        }
+        const name = functionNameAt(lines[index] ?? '')
+        if (name !== null) return name
     }
     return null
 }

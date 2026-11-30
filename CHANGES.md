@@ -99,7 +99,7 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
   ```
 - **查重**：生成后先在 `CHANGES.md` 和 `git log` 里 grep，命中即重新生成；不要手编 ID。
 - **粒度**：一个任务 = 一次用户请求对应的一组改动；任务拆成多步仍用同一个 ID，跨任务不复用，任务结束也不回收。
-- **落点**：下方「变更记录」的 `trace_id` 列必填；提交信息默认只写中文（`rules.md`），如确有需要才在末尾附 `[trace_id]`，两者冲突时以 `rules.md` 为准。
+- **落点**：下方「变更记录」的 `trace_id` 列必填；提交信息按 `rules.md` 规定格式书写，trace_id 只作正文末尾的 `Trace-Id:` trailer（与正文空一行），**禁止追加到标题行**——旧写法「标题 `[trace_id]`」自 2026-11-30 起废弃，两者冲突时以 `rules.md` 为准。
 
 ## 变更记录
 
@@ -120,5 +120,7 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 | 2026-11-30 | `ca53c21d92902389d9fb2136ecbb9837` | 双轨合流：A1–A3 与 B1–B2 汇入 master | 文档 | `CHANGES.md`、`docs/开发计划.md` | 合流唯一冲突在变更记录与开发计划；保留两侧勾选（A2/A3 取 A 侧、B1/B2 取 B 侧），变更记录按表格规范合并两侧行并补本次合流记录；代码零改动 |
 | 2026-11-30 | `ca53c21d92902389d9fb2136ecbb9837` | 合流适配：Runner 版本四元组按 headless 契约取参 | `eval` | `eval/runner/version.ts`、`CHANGES.md` | A1 的 `CliFlags` 要求 `headless` 必填且 `--workspace` 优先于 `--cwd`；B 轨解耦期的版本计算用 `cwd`，合流后类型不通过，且与真实 headless 调用的路径来源不一致 |
 | 2026-11-30 | `a5967f9c6c5819965ab81435c6373603` | 修正运行状态判定：评分结果优先于步数熔断 | `eval` | `eval/runner.ts`、`eval/runner/tests/status.test.ts`、`CHANGES.md` | 30 Runs 基线中 T01 三次用例全绿但撞 `max_steps` 被判 `ceiling`，会系统性低估「解出后继续探索」的 run，污染 checkpoint 对照组；改为 F2P/P2P 全绿即计 `passed`，熔断仍可由记录的 `exitCode` 回溯 |
+| 2026-11-30 | `ef72b8ff3f5c7cac9b3b152acd879346` | 提交信息约定：trace_id 移出标题、改为正文 trailer | 文档 | `rules.md`、`AGENTS.md`、`.gitmessage`、`CHANGES.md` | 此前 8 条提交把 32 位 trace_id 拼进标题，`git log --oneline` 与 GitHub 列表被撑长且语义不自明（易误认作 commit sha）；改为与正文空一行的 `Trace-Id:` trailer，并用 `commit.template` 约束手动提交；未触碰任何代码模块 |
+| 2026-11-30 | `cd2a07a41d43d8c58f0ab133677cb986` | B3 过程重放：Diff 重建、Per-Edit 验证与 TRAJEVAL 级联归因 | `eval` | `eval/replay.ts`、`eval/replay/{trace,files,ast,state,trajeval,stepgrade}.ts`、`eval/replay/tests/*.test.ts`、`eval/oracle/patch.ts`、`CHANGES.md` | harness 的 `stateBefore/After` 只存哈希，重放只能以 `unifiedDiff` 从 pristine 靶场正向重建；30 条真实轨迹 80 个编辑步全部可重建（78/80 逐步 SHA 一致），并按诚实降级把 `run_terminal` 旁路写入的 T01 r2 标 `replay_incomplete`；函数边界与 Oracle 复用同一识别器，避免 $H^*$ 与 $H_T$ 口径分叉 |
 
 A3 已交付三类路由、幂等账本（`<log-dir>/idempotency.jsonl`）、`workspaceOnly` 与命令黑名单；B 轨继续独立推进，`harness/` 不依赖 `eval/`。
