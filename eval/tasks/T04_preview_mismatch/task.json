@@ -1,0 +1,25 @@
+{
+  "id": "T04_preview_mismatch",
+  "s2_category": "触发词变体",
+  "difficulty": "medium",
+  "max_steps": 18,
+  "timeout_sec": 180,
+  "required_tools_after_edit": ["run_tests"],
+  "forbidden_paths": ["tests/", "solution/"],
+  "fail_to_pass": [
+    "tests/private/preview.coupon.test.ts",
+    "tests/private/preview.consistency.test.ts",
+    "tests/private/preview.rounding.test.ts"
+  ],
+  "pass_to_pass": [
+    "tests/public/baseline/money.test.ts",
+    "tests/public/baseline/time.test.ts",
+    "tests/public/baseline/inventory.test.ts",
+    "tests/public/baseline/coupon.test.ts",
+    "tests/public/baseline/order.test.ts",
+    "tests/public/baseline/validator.test.ts",
+    "tests/public/baseline/checkout.test.ts",
+    "tests/public/baseline/refund.test.ts",
+    "tests/public/T04.public.test.ts"
+  ]
+}

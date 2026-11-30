@@ -1,0 +1,43 @@
+diff --git a/src/middleware/validator.ts b/src/middleware/validator.ts
+--- a/src/middleware/validator.ts
++++ b/src/middleware/validator.ts
+@@ -67,6 +67,13 @@
+ export function toHttpError(error: unknown): HttpError {
+     if (error instanceof ValidationError) {
+-        return { status: 400, code: error.code, message: error.message }
++        const statusByCode: Record<ValidationCode, number> = {
++            ERR_INVALID_ARGUMENT: 400,
++            ERR_NOT_FOUND: 404,
++            ERR_CONFLICT: 409,
++            ERR_OUT_OF_STOCK: 409,
++            ERR_COUPON_REJECTED: 422,
++            ERR_INTERNAL: 500,
++        }
++        return { status: statusByCode[error.code], code: error.code, message: error.message }
+     }
+     return { status: 500, code: 'ERR_INTERNAL', message: '服务内部错误' }
+ }
+diff --git a/src/services/order.ts b/src/services/order.ts
+--- a/src/services/order.ts
++++ b/src/services/order.ts
+@@ -14,3 +14,4 @@
+ import { computeTotals, sumCents, taxForAmount } from '../utils/money.ts'
++import { OutOfStockError } from './inventory.ts'
+@@ -110,7 +111,16 @@
+             const quoted = quote(lines, couponCode)
+             sequence += 1
+             const id = `ord_${sequence}`
+-            const reservation = deps.inventory.reserve(id, quoted.lines)
++            const reservation = (() => {
++                try {
++                    return deps.inventory.reserve(id, quoted.lines)
++                } catch (error) {
++                    if (error instanceof OutOfStockError) {
++                        throw new ValidationError('ERR_OUT_OF_STOCK', error.message)
++                    }
++                    throw error
++                }
++            })()
+             const order: Order = {
+                 id,
+                 userId,

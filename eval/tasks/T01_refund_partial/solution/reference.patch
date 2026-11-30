@@ -1,0 +1,59 @@
+diff --git a/src/services/coupon.ts b/src/services/coupon.ts
+--- a/src/services/coupon.ts
++++ b/src/services/coupon.ts
+@@ -60,7 +60,13 @@
+ /** Split a refund over the given lines in proportion to their totals. */
+ export function allocateRefund(refundCents: Cents, lines: readonly PricedLine[]): Cents[] {
+     return allocateByFloor(
+         refundCents,
+         lines.map((line) => line.lineTotalCents),
+     )
+ }
++
++/** Paid amount attributable to a refunded subtotal, rounded down to the cent. */
++export function refundShare(paidCents: Cents, subtotalCents: Cents, refundedSubtotalCents: Cents): Cents {
++    if (subtotalCents <= 0 || refundedSubtotalCents <= 0) return 0
++    return Math.floor((paidCents * refundedSubtotalCents) / subtotalCents)
++}
+diff --git a/src/services/order.ts b/src/services/order.ts
+--- a/src/services/order.ts
++++ b/src/services/order.ts
+@@ -12,7 +12,8 @@
+ } from '../models/types.ts'
+ import { ValidationError } from '../middleware/validator.ts'
+-import { computeTotals, sumCents, taxForAmount } from '../utils/money.ts'
++import { allocateByFloor, computeTotals, sumCents } from '../utils/money.ts'
++import { refundShare } from './coupon.ts'
+@@ -156,20 +157,29 @@
+         refund(orderId, lines) {
+             const order = lookup(orderId)
+             if (order.status !== 'paid')
+                 throw new ValidationError('ERR_CONFLICT', `订单状态不允许退款：${order.status}`)
+             const refundLines: RefundLine[] = lines.map((line) => {
+                 const priced = order.lines.find((candidate) => candidate.sku === line.sku)
+                 if (priced === undefined) throw new ValidationError('ERR_NOT_FOUND', `订单中没有商品：${line.sku}`)
+                 if (line.quantity <= 0 || line.quantity > priced.quantity) {
+                     throw new ValidationError('ERR_INVALID_ARGUMENT', `退款数量不合法：${line.sku}`)
+                 }
+-                const lineTotal = priced.unitPriceCents * line.quantity
+-                return { sku: line.sku, quantity: line.quantity, refundCents: lineTotal + taxForAmount(lineTotal) }
++                return { sku: line.sku, quantity: line.quantity, refundCents: priced.unitPriceCents * line.quantity }
+             })
+-            const refundCents = sumCents(refundLines.map((line) => line.refundCents))
++            const requestedSubtotal = sumCents(refundLines.map((line) => line.refundCents))
++            const refundCents = refundShare(order.paidCents, order.subtotalCents, requestedSubtotal)
+             if (order.refundedCents + refundCents > order.paidCents) {
+                 throw new ValidationError('ERR_CONFLICT', '退款金额超过实付金额')
+             }
++            const shares = allocateByFloor(
++                refundCents,
++                refundLines.map((line) => line.refundCents),
++            )
++            refundLines.forEach((line, index) => {
++                line.refundCents = shares[index] ?? 0
++            })
++            deps.inventory.restore(refundLines.map((line) => ({ sku: line.sku, quantity: line.quantity })))
+             order.refundedCents += refundCents
+             if (order.refundedCents >= order.paidCents) order.status = 'refunded'
+             return { orderId: order.id, refundCents, lines: refundLines, status: order.status }
+         },

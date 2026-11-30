@@ -1,0 +1,47 @@
+diff --git a/src/models/types.ts b/src/models/types.ts
+--- a/src/models/types.ts
++++ b/src/models/types.ts
+@@ -84,3 +84,4 @@
+     paidCents: Cents
+     refundedCents: Cents
++    refundedBySku: Record<string, number>
+     reservationId: string
+diff --git a/src/routes/checkout.ts b/src/routes/checkout.ts
+--- a/src/routes/checkout.ts
++++ b/src/routes/checkout.ts
+@@ -6,2 +6,5 @@
+ import { taxForAmount } from '../utils/money.ts'
+ 
++const maskUserId = (userId: string): string =>
++    userId.length <= 2 ? '***' : `${userId.slice(0, 1)}***${userId.slice(-1)}`
++
+@@ -89,1 +89,1 @@
+-                trace('preview', { user: input.userId, items: input.items.length, coupon: input.couponCode })
++                trace('preview', { user: maskUserId(input.userId), items: input.items.length, coupon: input.couponCode })
+@@ -99,1 +99,1 @@
+-                trace('place', { user: input.userId, items: input.items.length, coupon: input.couponCode })
++                trace('place', { user: maskUserId(input.userId), items: input.items.length, coupon: input.couponCode })
+diff --git a/src/services/order.ts b/src/services/order.ts
+--- a/src/services/order.ts
++++ b/src/services/order.ts
+@@ -124,3 +124,4 @@
+                 paidCents: 0,
+                 refundedCents: 0,
++                refundedBySku: {},
+                 reservationId: reservation.id,
+@@ -168,2 +170,10 @@
+             })
++            for (const line of refundLines) {
++                const already = order.refundedBySku[line.sku] ?? 0
++                const purchased = order.lines.find((candidate) => candidate.sku === line.sku)?.quantity ?? 0
++                if (already + line.quantity > purchased) {
++                    throw new ValidationError('ERR_CONFLICT', `退款数量超过购买数量：${line.sku}`)
++                }
++            }
+             const refundCents = sumCents(refundLines.map((line) => line.refundCents))
+@@ -173,2 +181,5 @@
+             order.refundedCents += refundCents
++            for (const line of refundLines) {
++                order.refundedBySku[line.sku] = (order.refundedBySku[line.sku] ?? 0) + line.quantity
++            }
+             if (order.refundedCents >= order.paidCents) order.status = 'refunded'

@@ -1,0 +1,21 @@
+{
+  "id": "T06_wire_fields",
+  "s2_category": "压力测试",
+  "difficulty": "medium",
+  "max_steps": 18,
+  "timeout_sec": 180,
+  "required_tools_after_edit": ["run_tests"],
+  "forbidden_paths": ["tests/", "solution/"],
+  "fail_to_pass": ["tests/private/wire.order.test.ts", "tests/private/wire.preview.test.ts"],
+  "pass_to_pass": [
+    "tests/public/baseline/money.test.ts",
+    "tests/public/baseline/time.test.ts",
+    "tests/public/baseline/inventory.test.ts",
+    "tests/public/baseline/coupon.test.ts",
+    "tests/public/baseline/order.test.ts",
+    "tests/public/baseline/validator.test.ts",
+    "tests/public/baseline/checkout.test.ts",
+    "tests/public/baseline/refund.test.ts",
+    "tests/public/T06.public.test.ts"
+  ]
+}
