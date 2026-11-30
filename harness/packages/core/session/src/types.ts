@@ -6,6 +6,7 @@
 
 import type { LlmRetryEventData, LlmRetryStartedEventData } from '../../../llm/llm-retry/src/types.ts'
 import type { Message, TokenUsage, ToolSchema } from '../../../llm/llm/src/index.ts'
+import type { FileState } from '../../tools/src/contracts.ts'
 
 /** 0-based position of an event in the durable log. */
 export type SessionSeq = number
@@ -45,7 +46,15 @@ export interface ShadowPrice {
 }
 
 export interface SessionEventMap {
-  'turn/start': { turn: number }
+  'run/start': {
+    turn: number
+    traceId: string
+    model: string
+    promptHash: string
+    toolsetHash: string
+    harnessGitCommit: string
+  }
+  'turn/start': { turn: number; traceId: string }
   'turn/end': { turn: number; reason: TurnEndReason }
   'step/start': { turn: number; step: number }
   'step/end': { turn: number; step: number }
@@ -57,12 +66,35 @@ export interface SessionEventMap {
     usage?: TokenUsage
     interrupted?: boolean
   }
-  'tool/call': { turn: number; step: number; callId: string; name: string; arguments: string }
+  'tool/call': {
+    turn: number
+    step: number
+    /** 0-based index of the step within the turn. */
+    stepIndex: number
+    /** ISO-8601 time the call was recorded. */
+    timestamp: string
+    callId: string
+    name: string
+    arguments: string
+    promptTokens?: number
+    completionTokens?: number
+  }
   'tool/result': {
     turn: number
     step: number
+    /** 0-based index of the step within the turn. */
+    stepIndex: number
+    /** ISO-8601 time the result was recorded. */
+    timestamp: string
+    /** Wall-clock time spent in the call, including approval. */
+    durationMs: number
+    promptTokens?: number
+    completionTokens?: number
     message: Message
-    error?: { name: string; code: string }
+    error?: { code: string; retryable: boolean; message: string; name?: string }
+    stateBefore?: FileState | null
+    stateAfter?: FileState | null
+    unifiedDiff?: string
   }
   'request/header': RequestHeader
   'model/selection': { provider: string; model: string; alias: string }
@@ -87,6 +119,10 @@ export type SessionEventType = keyof SessionEventMap
 
 /** One durable log record. */
 export interface SessionEvent<Type extends SessionEventType = SessionEventType> {
+  /** Owning session id; absent on logs written before it existed. */
+  sessionId?: string
+  /** Per-turn trace id, 32 lowercase hex; absent on logs written before it existed. */
+  traceId?: string
   type: Type
   seq: SessionSeq
   /** Epoch milliseconds. */

@@ -290,6 +290,7 @@ export function startRepl(state: AppState): void {
         printInterrupt(theme, '已中断本轮')
       } else if (usedTokens > 0) {
         printUsage(theme, { seconds: result.seconds })
+        process.stdout.write(theme.gray(`  trace ${result.traceId}\n`))
       }
     } catch (error) {
       if (partial !== '') feed('\n')

@@ -39,5 +39,5 @@ node harness/cli/index.ts --session <id>      # 恢复会话
 
 - 移除 cordis：服务注册、`ctx.*` 注入改为构造参数与普通函数；`agent-loop` 不搬队列与流帧，`runTurn` 一次跑完一个用户回合。
 - 消息保持 chat-completions 的扁平结构（`content` 字符串），不搬上游内容块；因此 `system/message` 也不搬，系统提示词记录在 `request/header` 事件里。
-- 未移植 PTC（`tool-executor-ptc` / `run_code`）、`scope`、`fork`、`modelPolicies`、request-zone 等。
+- 未移植 PTC（`tool-executor-ptc` / `run_code`）、`scope`、`fork`、`modelPolicies`、request-zone、`telemetry` 等。上游的 `session-telemetry` 走 OTel Log Records 的 ledger 架构（宿主侧捕获与脱敏，按 `session.id + seq` 去重），本地不引入 `@opentelemetry/*` 与 cordis，观测性只保留 JSONL 事件 + `traceId`。
 - 目录与包名沿用上游 `packages/` 的摆放方式，相对导入按本地层级显式写 `.ts`。

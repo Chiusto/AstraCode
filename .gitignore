@@ -1,10 +1,15 @@
 .env
 .venv/
+.idea
 __pycache__/
 *.pyc
 .lm_cache/
 runs/
 benchmark/datasets/
+# nodejs dependency
+node_modules
+package-lock.json
+package.json
 
 # 个人待办笔记，不入库
 /TODO.md
@@ -12,3 +17,4 @@ benchmark/datasets/
 
 # 会话导出记录（含密钥痕迹），不入库
 /session-record-*.md
+

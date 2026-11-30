@@ -1,0 +1,114 @@
+# CHANGES
+
+本文件记录 AstraCode 的变更基准与改动边界。这里有两条基准线，互不替代：
+
+- **本仓库基准**：`origin/master` 的提交，本仓库所有变更都相对它度量。
+- **移植来源基准**：`harness/packages/` 所依据的 DeepSeek Harness 上游提交，用于对照移植代码是否被改动。
+
+基准一经确定，不随本地新提交或上游后续发布移动；每次改动都从这里对照。
+
+## 本仓库上游基准
+
+| 项目 | 值 |
+| --- | --- |
+| 上游基准 Commit Hash | `e9a95586952b250a4ac1ae6606e0255e1fcae44d`（短 `e9a9558`） |
+| 分支名 | `master`（本地分支），上游跟踪 `origin/master` |
+| 远端 | `git@github.com:Chiusto/AstraCode.git`（`origin`） |
+| 基准提交 | 2026-11-27 18:23:31 +0800 · `CLI 界面按 Codex 0.156 复刻，修菜单弹出吞掉输入行` |
+| 记录日期 | 2026-11-30 |
+
+校验依据：`git rev-parse HEAD`、`refs/remotes/origin/master`、`git ls-remote origin HEAD` 均指向上述 Hash。`refs/original/refs/heads/master`（`filter-branch` 留下的重写前引用，`ec04973`）不是上游基准，勿混用。
+
+记录时工作区相对基准存在未提交内容：`.gitignore` 已暂存（新增 `.idea` 忽略项）、`AGENTS.md` 未跟踪。与基准做 diff 时先把这些本地状态单独区分，不要算进模块改动。
+
+## 移植来源上游基准（DeepSeek Harness）
+
+| 项目 | 值 |
+| --- | --- |
+| 上游仓库 | `https://github.com/deepseek-ai/deepseek-harness.git` |
+| 分支名 | `master`（上游唯一分支，HEAD 也指向它） |
+| 移植基准 Commit Hash | `39163dd30f703a79079e2d2446545cff3c453738`（短 `39163dd3`） |
+| 基准提交 | 2026-11-13 15:37:50 +08:00 · `Merge pull request #8422 ...worktree-sync-release-dsh-0.2.2-rc.3-to-master`（位于 master 第一父链） |
+| 版本 / 发布 tag | `0.2.2-rc.3`；tag `dsh-v0.2.2-rc.3` = `38a6a5c965aa99ab525161efb7cc5cf1fe62fced`（2026-11-13 13:26 +08）是该基准的祖先，但**不等于**基准 |
+| 本地快照 | `D:/CodeSpace/deepseek-harness`（无 `.git`，`@deepseek-ai/dsh-root` v0.2.2-rc.3），`harness/packages/` 从它的 `packages/` 移植 |
+| 记录时的上游 HEAD（仅参考，非基准） | `841f76d3c51966375ebed9b25512ebce4ac02079`（tag `dsh-v0.2.3-alpha.3`，2026-11-28） |
+
+**这个 hash 是怎么锁定的**：本地快照没有 `.git`，先用 `git ls-remote` 取官方仓库的分支与 tag，再浅克隆上游元数据、按文件 blob 哈希做全树比对。结果 `39163dd3` 与快照 **15966 个文件完全一致**，仅 5 个文件不同：`tsconfig.client.json`、`tsconfig.host.json`、`pnpm-lock.yaml`、`scripts/experimental-package-policy.ts`（均为 2026-11-18 本地改动）与 `packages/core/README.zh.md`（2026-11-25 本地改动）；同日其余 13 个候选提交的不一致文件数都 ≥ 13。因此快照精确对应 `39163dd3`。
+
+版本号不能当基准：同名 tag `dsh-v0.2.2-rc.3` 指向更早的 `38a6a5c`，而快照落在 tag 之后同步进 master 的合并提交上。日后若更新移植来源，必须重新按提交 hash 固定，不得用版本号或当时的上游 HEAD 代替。
+
+## 真实路径映射
+
+上游的 `packages/` 在本地整体落在 `harness/packages/` 下，其余层级不变；本地每个包只保留 `README.zh.md` 与 `src/`，上游的 `locale/`、`tests/`、`package.json`、`tsconfig*.json`、`README.md`、`README.i18n.yaml` 未移植。**路径同名不代表内容等价**：下列文件逐一计算 blob，均与上游同路径不同（零依赖改写 + 扁平文本消息），不能用上游 blob 校验本地文件。
+
+| 题面片段 / 逻辑名 | 本仓库真实路径（行数） | 上游同路径 · `39163dd3`（行数） | 职责与差异 |
+| --- | --- | --- | --- |
+| `session/src/types.ts` | `harness/packages/core/session/src/types.ts`（118） | `packages/core/session/src/types.ts`（574） | 会话事件词表与 `surface` 约定；本地改为扁平 `content` 字符串，去掉内容块与 scope 字段 |
+| `agent-loop/src/agent.ts` | `harness/packages/core/agent-loop/src/agent.ts`（301） | `packages/core/agent-loop/src/agent.ts`（751） | 一个用户回合的驱动：≤ `maxSteps` 次请求、步骤间跑工具、步边界做压力压缩与时间注入；本地去 cordis、队列与流帧 |
+| `session/src/repair.ts` | `harness/packages/core/session/src/repair.ts`（158） | `packages/core/session/src/repair.ts`（211） | 尾回合中断后的补齐：只补缺失的 `tool/result` 与生命周期边界，保留 `forked` / `interrupted` 两种成因 |
+| 工具注册（contracts） | `harness/packages/core/tools/src/contracts.ts`（114） | `packages/core/tools/src/contracts.ts`（418）**+** `packages/core/tools/src/executor.ts`（102） | 契约文件；本地把上游 `executor.ts` 并入，含 `ToolDefinition`、`ToolExecutor`、`ToolBatchInput/Result`、`ToolNotFoundError`。**真正的注册表不在这里**，在 `tools/src/index.ts` 的 `createTools()` |
+| 执行分发（executor） | `harness/packages/core/tool-executor-native/src/index.ts`（125） | `packages/core/tool-executor-native/src/index.ts`（35） | 分发实现；上游该文件只是薄壳，策略分散在 `tools/src/pipeline.ts`（807）、`batch.ts`（285）、`index.ts`（412）的 scoped dispatch 里。本地把参数解析、未知工具、审批、**串行**执行、错误转结果合并进这一个文件，未移植并行批调度与 scope |
+
+**调用链（本地）**
+
+```text
+harness/cli/index.ts:124              new NativeToolExecutor({ approve })
+  → core/agent-loop/src/agent.ts:96    executor.describe(tools)   生成 schemas / knownNames
+  → core/agent-loop/src/agent.ts:216   executor.execute({ calls, signal, cwd }, tools)
+  → core/tool-executor-native/src/index.ts  execute() 按模型顺序逐个 executeOne()
+      → byName 查表 ← core/tools/src/index.ts  createTools() 注册的 5 个 ToolDefinition
+      → 参数 JSON 校验 → mutating 工具走 approve → tool.run(args, ctx) → 错误收敛
+  → core/tools/src/contracts.ts       上述两端的类型契约
+```
+
+注册的 5 个工具在 `core/tools/src/index.ts`：`run_terminal`、`read_file`、`write_file`、`edit_file`、`list_dir`；同文件 368 行的 `toolSchemas(tools)` 把定义投影成模型可见 schema。
+
+**同名但职责不同**，对照上游时不要按路径直接替换：
+
+- `tools/src/index.ts`：上游是 scoped dispatch 服务（cordis + `@deepseek-ai/dsh-scope`），本地是工具实现与注册表。
+- `tool-executor-native/src/index.ts`：上游是薄壳，本地是完整分发实现。
+- `tools/src/contracts.ts`：上游只放契约，本地额外承载 executor 接口。
+
+复核命令：
+
+```bash
+rg --files harness/packages/core | rg '(session/src/(types|repair)|agent-loop/src/agent|tools/src/(contracts|index)|tool-executor-native/src/index)\.ts$'
+git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/core/tool-executor-native \
+  packages/core/session/src/types.ts packages/core/session/src/repair.ts packages/core/agent-loop/src/agent.ts
+```
+
+## 边界约定：只改必须改的模块
+
+1. **先写目标，再定模块。** 动手前明确要解决的问题和「必须动的最小模块集合」，未列入的模块一律不动。
+2. **最小改动面。** 只改实现目标所必需的文件与代码行；不顺手重构、不统一风格、不重命名、不改无关注释与空白、不升级依赖、不调整目录结构。
+3. **就近解决。** 能在 `harness/cli/` 应用层解决的不改 `harness/packages/`；能在一个包内解决的不扩散到第二个包。确需跨模块时，写出调用链并逐模块说明理由。
+4. **保持移植语义。** `harness/packages/` 除非目标本身要求，保持与移植基准 `39163dd3` 一致的行为及面向模型的英文文案；不得借「对齐上游」之名夹带无关改动，也不得直接用更新后的上游 HEAD（`841f76d3`）覆盖移植实现。
+5. **禁区。** `.env`、`models.json`、密钥、`.gitignore`、`benchmark/datasets/`、`benchmark/.venv/`、`runs/` 等敏感、生成或忽略内容不进变更；`benchmark/`（评测工程）与 `harness/`（业务代码）的改动不混在同一次变更里，除非目标确实同时依赖两者。
+6. **提交前自检。** 用 `git diff --stat e9a9558..HEAD` 与 `git status` 逐文件核对，凡不在「必须改」清单中的文件一律回退。`rules.md`（commit 信息仅用中文且精炼）与 `AGENTS.md` 的约束优先于本文件。
+7. **记录方式。** 每次变更在下方追加一行，写清：`trace_id` / 目标 / 改动模块 / 具体文件 / 为什么这些模块必须改 / 为什么其余模块不动。一个任务只用一个 `trace_id`，规则见下节。
+8. **不引入 OTel 依赖。** 除非要把 harness 接入多节点线上生产并做集中式日志聚合，否则不新增 `@opentelemetry/*`、`cordis`、`scope` 等依赖；观测性只走本地 JSONL + `traceId`。
+
+## 任务追踪（trace_id）
+
+每个任务开始时生成一个全局唯一 `trace_id`，后续的记录、排障输出与（在 `rules.md` 允许时）提交信息都复用它，不另起编号。
+
+- **格式**：32 位小写 hex（16 字节随机、首字节非零），W3C trace-id 形状，可直接用于 `traceparent`；首次分配 `ab3aa5e0325fff07aa4965f5436e338d`。2026-11-30 之前记录的 `ast-…` 是旧格式，保留不改。
+- **生成**（bash / Git Bash，时间取 UTC）：
+  ```bash
+  node -e "const b=require('node:crypto').randomBytes(16); if(b[0]===0)b[0]=1; console.log(b.toString('hex'))"
+  ```
+- **查重**：生成后先在 `CHANGES.md` 和 `git log` 里 grep，命中即重新生成；不要手编 ID。
+- **粒度**：一个任务 = 一次用户请求对应的一组改动；任务拆成多步仍用同一个 ID，跨任务不复用，任务结束也不回收。
+- **落点**：下方「变更记录」的 `trace_id` 列必填；提交信息默认只写中文（`rules.md`），如确有需要才在末尾附 `[trace_id]`，两者冲突时以 `rules.md` 为准。
+
+## 变更记录
+
+| 日期 | trace_id | 目标 | 改动模块 | 文件 | 必须改的理由 |
+| --- | --- | --- | --- | --- | --- |
+| 2026-11-30 | —（约定生效前） | 建立变更基准与边界约定（仅文档） | 文档 | `CHANGES.md` | 需固定本仓库与移植来源两条上游基准；未触碰任何代码模块 |
+| 2026-11-30 | —（约定生效前） | 盘点并记录真实路径映射（仅文档） | 文档 | `CHANGES.md` | 需把逻辑路径固定到本地与上游的真实文件，避免按同名路径误对照；未触碰任何代码模块 |
+| 2026-11-30 | `ast-20261130T031806Z-4b29f44d` | 引入 trace_id 约定（仅文档） | 文档 | `CHANGES.md` | 需为每次任务提供全局唯一标识，便于把记录、会话与提交对上；未触碰任何代码模块 |
+| 2026-11-30 | `ab3aa5e0325fff07aa4965f5436e338d` | 对齐事件身份：顶层 `sessionId` / `traceId` | `session`、文档 | `harness/packages/core/session/src/types.ts`、`harness/packages/core/session/src/index.ts`、`harness/README.zh.md`、`harness/cli/README.zh.md`、`CHANGES.md` | 让单机轨迹分析按 `(sessionId, seq)` 排序、按 `traceId` 聚合，并为 OTLP 预留映射；未引入依赖 |
+| 2026-11-30 | `dfd8b725855d294f1d1d845094b37662` | 结构化事件流：run/start 四元组、tool 步骤字段、文件变更状态 | `harness` | `session/src/types.ts`、`session/src/index.ts`、`agent-loop/src/agent.ts`、`agent-loop/src/run-info.ts`、`tools/src/{contracts,index,diff}.ts`、`tool-executor-native/src/index.ts`、`harness/cli/README.zh.md`、`CHANGES.md` | 需求要求可离线归因的 trace 流；新增字段与 `traces/trace.jsonl`，仍为零依赖 |
+
+（除上表文档变更外暂无代码变更，代码仍以本仓库基准 `e9a9558`、移植基准 `39163dd3` 为准。）

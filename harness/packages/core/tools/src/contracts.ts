@@ -7,6 +7,20 @@
 
 import type { ToolCall, ToolSchema } from '../../../llm/llm/src/index.ts'
 
+/** Content identity of one side of a file change. */
+export interface FileState {
+  path: string
+  sha256: string
+  size: number
+}
+
+/** State captured by a file-mutating tool: both sides plus their diff. */
+export interface FileChange {
+  stateBefore: FileState | null
+  stateAfter: FileState | null
+  unifiedDiff: string
+}
+
 /** The completed outcome of one tool body. */
 export interface ToolResult {
   /** The model-facing content (or the rendered error text on failure). */
@@ -16,6 +30,8 @@ export interface ToolResult {
   summary: string
   /** Set by file-mutating tools so the terminal can render a diff. */
   diff?: { before: string; after: string }
+  /** Set by file-mutating tools so the trace can record both states. */
+  fileChange?: FileChange
 }
 
 /** What a tool body needs from its caller. */
@@ -23,6 +39,8 @@ export interface ToolContext {
   /** Default directory for relative paths and shell commands. */
   cwd: string
   signal: AbortSignal
+  /** Trace id of the task this call belongs to. */
+  traceId?: string
 }
 
 /** A tool the model can call. */
@@ -88,12 +106,16 @@ export interface ToolBatchInput {
   readonly calls: readonly ToolCall[]
   readonly signal: AbortSignal
   readonly cwd: string
+  /** Trace id of the task this batch belongs to. */
+  readonly traceId?: string
 }
 
 /** One settled result correlated with its original model call. */
 export interface ToolCallResult {
   readonly callId: string
   readonly result: ToolExecutionResult
+  /** Wall-clock time spent in this call, including approval. */
+  readonly durationMs?: number
 }
 
 /** Model-ordered outcomes of one batch, one per input call in input order. */

@@ -11,6 +11,7 @@ import { interruptedTurnClosers } from './repair.ts'
 import { SessionSurface } from './surface.ts'
 import type { RequestHeader, SessionEvent, SessionEventMap, SessionEventType, SessionSeq } from './types.ts'
 
+export { createTraceId } from './trace.ts'
 export { TOOL_NOT_STARTED, TOOL_OUTCOME_UNKNOWN, ToolCallRecovery, interruptedTurnClosers, openTurnClosers } from './repair.ts'
 export type { OpenTurnCloseCause } from './repair.ts'
 export { SessionSurface } from './surface.ts'
@@ -35,6 +36,8 @@ export interface AppendOptions {
 export class Session {
   readonly id: string
   readonly path: string
+  /** Append-only mirror of every event, shared by all sessions in the directory. */
+  readonly tracePath?: string
   readonly surface = new SessionSurface()
   /** Next turn number; a resumed session continues where its log stopped. */
   nextTurn = 1
@@ -44,10 +47,12 @@ export class Session {
   onEvent?: (event: SessionEvent) => void
   private readonly log: SessionEvent[] = []
   private header?: RequestHeader
+  private traceId?: string
 
-  private constructor(options: { id: string; path: string; alias: string; cwd: string }) {
+  private constructor(options: { id: string; path: string; alias: string; cwd: string; tracePath?: string }) {
     this.id = options.id
     this.path = options.path
+    this.tracePath = options.tracePath
     this.alias = options.alias
     this.cwd = options.cwd
   }
@@ -117,6 +122,13 @@ export class Session {
     return total
   }
 
+  /** Open a turn; every event appended afterwards carries its trace id. */
+  beginTurn(turn: number, traceId: string): void {
+    this.traceId = traceId
+    // 调用当前 session 上的 append 方法，即紧接着的后一个方法
+    this.append('turn/start', { turn, traceId })
+  }
+
   /** Record one event durably, then apply its surface effect. */
   append<Type extends SessionEventType>(
     type: Type,
@@ -128,6 +140,8 @@ export class Session {
       seq: this.log.length,
       time: Date.now(),
       data,
+      sessionId: this.id,
+      ...this.traceId === undefined ? {} : { traceId: this.traceId },
       ...options.surfaceOp === undefined ? {} : { surfaceOp: options.surfaceOp },
       ...options.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: options.sourceEventSeqs },
     } as SessionEvent<Type>
@@ -162,6 +176,13 @@ export class Session {
     } catch {
       // Losing the log must not abort the conversation.
     }
+    if (this.tracePath !== undefined) {
+      try {
+        appendFileSync(this.tracePath, `${JSON.stringify(event)}\n`, 'utf8')
+      } catch {
+        // The trace mirror is best-effort; the session log is authoritative.
+      }
+    }
     this.onEvent?.(event)
   }
 
@@ -175,7 +196,9 @@ export class Session {
   private adopt(event: SessionEvent): void {
     if (event.type === 'request/header') this.header = event.data
     else if (event.type === 'model/selection') this.alias = event.data.alias
+    // cwd 是 Current Working Directory（当前工作目录）的缩写
     else if (event.type === 'cwd') this.cwd = event.data.cwd
+    else if (event.type === 'turn/start') this.traceId = event.data.traceId
     if (event.type === 'turn/start' && event.data.turn >= this.nextTurn) this.nextTurn = event.data.turn + 1
   }
 
@@ -203,7 +226,14 @@ export function createSession(dir: string, options: { alias: string; cwd: string
     path = join(dir, `${id}.jsonl`)
   }
   mkdirSync(dir, { recursive: true })
-  const session = new Session({ id, path, alias: options.alias, cwd: options.cwd })
+  mkdirSync(join(dir, 'traces'), { recursive: true })
+  const session = new Session({
+    id,
+    path,
+    alias: options.alias,
+    cwd: options.cwd,
+    tracePath: join(dir, 'traces', 'trace.jsonl'),
+  })
   session.append('cwd', { cwd: options.cwd })
   return session
 }
@@ -220,14 +250,17 @@ export interface SessionSummary {
   legacy?: boolean
 }
 
-function readEvents(path: string): SessionEvent[] {
+function readEvents(path: string, sessionId?: string): SessionEvent[] {
   const events: SessionEvent[] = []
   for (const line of readFileSync(path, 'utf8').split(/\r?\n/)) {
     if (line.trim() === '') continue
     try {
-      const event = JSON.parse(line) as Partial<SessionEvent>
+      const event = JSON.parse(line) as SessionEvent & { trace?: string }
       if (typeof event.type !== 'string' || typeof event.seq !== 'number' || typeof event.time !== 'number') return []
-      events.push(event as SessionEvent)
+      if (event.sessionId === undefined && sessionId !== undefined) event.sessionId = sessionId
+      if (event.traceId === undefined && typeof event.trace === 'string') event.traceId = event.trace
+      delete event.trace
+      events.push(event)
     } catch {
       return []
     }
@@ -258,7 +291,7 @@ export function listSessions(dir: string): SessionSummary[] {
         })
         continue
       }
-      const events = readEvents(path)
+      const events = readEvents(path, name.replace(/\.jsonl$/, ''))
       const model = [...events].reverse().find((event) => event.type === 'model/selection')
       const cwd = [...events].reverse().find((event) => event.type === 'cwd')
       out.push({
@@ -286,13 +319,15 @@ export function resumeSession(dir: string, idOrPrefix: string, fallbackCwd: stri
   const matches = listSessions(dir).filter((item) => item.id === idOrPrefix || item.id.startsWith(idOrPrefix))
   const summary = matches.length === 1 ? matches[0] : undefined
   if (summary === undefined || summary.legacy === true) return undefined
-  const events = readEvents(summary.path)
+  const events = readEvents(summary.path, summary.id)
   if (events.length === 0) return undefined
+  mkdirSync(join(dir, 'traces'), { recursive: true })
   const session = new Session({
     id: summary.id,
     path: summary.path,
     alias: summary.alias,
     cwd: summary.cwd === '' ? fallbackCwd : summary.cwd,
+    tracePath: join(dir, 'traces', 'trace.jsonl'),
   })
   for (const event of events) session.replay(event)
   for (const closer of interruptedTurnClosers(session.events())) {

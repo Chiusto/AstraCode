@@ -122,7 +122,11 @@ export class DeepSeekAdapter implements Llm {
       try {
         response = await fetch(`${this.connection.baseUrl}/chat/completions`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: `Bearer ${this.connection.apiKey}` },
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${this.connection.apiKey}`,
+            ...options.traceId === undefined ? {} : { 'x-trace-id': options.traceId },
+          },
           body: JSON.stringify(body),
           signal: fused,
           redirect: 'error',

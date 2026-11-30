@@ -141,8 +141,8 @@ export class ToolCallRecovery {
           step,
           message: { role: 'tool', tool_call_id: callId, content: started ? text.started : text.notStarted },
           error: started
-            ? { name: 'ToolOutcomeUnknownError', code: TOOL_OUTCOME_UNKNOWN }
-            : { name: 'ToolNotStartedError', code: TOOL_NOT_STARTED },
+            ? { name: 'ToolOutcomeUnknownError', code: TOOL_OUTCOME_UNKNOWN, retryable: false, message: text.started }
+            : { name: 'ToolNotStartedError', code: TOOL_NOT_STARTED, retryable: false, message: text.notStarted },
         },
         surfaceOp: 'append',
         ...started ? { sourceEventSeqs: [callSeq] } : {},

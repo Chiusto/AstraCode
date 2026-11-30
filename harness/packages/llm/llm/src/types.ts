@@ -82,6 +82,8 @@ export interface GenerateOptions {
   maxTokens?: number
   temperature?: number
   signal?: AbortSignal
+  /** Sent as `x-trace-id` when the provider accepts extra headers. */
+  traceId?: string
 }
 
 export type { LlmFailure }

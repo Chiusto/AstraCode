@@ -161,7 +161,7 @@ async function runOnce(state: AppState, input: string): Promise<number> {
     const seconds = ((Date.now() - started) / 1000).toFixed(1)
     process.stderr.write(
       `[done] ${seconds}s · ↑${result.usage.inputTokens} ↓${result.usage.outputTokens}` +
-        ` · session ${state.session.id}\n`,
+        ` · session ${state.session.id} · trace ${result.traceId}\n`,
     )
     return 0
   } catch (error) {

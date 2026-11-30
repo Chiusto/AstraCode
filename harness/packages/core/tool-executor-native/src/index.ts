@@ -55,7 +55,9 @@ export class NativeToolExecutor implements ToolExecutor {
     const byName = new Map(tools.map((tool) => [tool.name, tool]))
     const results: ToolCallResult[] = []
     for (const call of input.calls) {
-      results.push({ callId: call.id, result: await this.executeOne(call, byName, input) })
+      const started = Date.now()
+      const result = await this.executeOne(call, byName, input)
+      results.push({ callId: call.id, result, durationMs: Date.now() - started })
     }
     return { results }
   }
@@ -106,7 +108,7 @@ export class NativeToolExecutor implements ToolExecutor {
     }
 
     try {
-      const outcome = await tool.run(args, { cwd: input.cwd, signal: input.signal })
+      const outcome = await tool.run(args, { cwd: input.cwd, signal: input.signal, traceId: input.traceId })
       // A tool body may report failure without structured error facts; supply them.
       if (outcome.isError && (outcome as ToolExecutionResult & { error?: ToolFailure }).error === undefined) {
         return { ...outcome, isError: true, error: failureOf(new Error(outcome.content)) }

@@ -188,6 +188,12 @@ API Key 从 `AstraCode/.env` 的 `DEEPSEEK_API_KEY` 读取（也接受同名环�
 
 每次对话写入 `sessions/<时间戳>-<随机>.jsonl`，一行一个事件：`cwd`、`model/selection`、`user/message`、`assistant/message`、`tool/call`、`tool/result`、`turn/start|end`、`step/start|end`、`request/header`、`llm/retry`、`compaction/*`。带 `surfaceOp: "append"` 或 `replace` 的事件进入模型可见历史；恢复时按事件重放，若尾部停在未闭合的回合（崩溃、被杀），会补上 `tool/result`、`step/end`、`turn/end {reason: interrupted}` 后再继续。
 
+每条事件顶层带 `sessionId`、`seq`（会话内单调递增）与 `time`；`turn/start` 之后的事件还带 `traceId`（32 位 hex，W3C trace-id 形状），同一回合的请求头、工具调用与结束事件共用它。轨迹分析按 `(sessionId, seq)` 排序、按 `traceId` 聚合；将来接 OTLP 时分别映射为 `session.id`、`event.seq`、`trace_id`，日志字段不用改。
+
+`run/start` 紧跟 `turn/start`，写入版本四元组：`model`、`promptHash`（系统提示词 SHA-256）、`toolsetHash`（工具名、描述与 schema 的稳定 SHA-256）、`harnessGitCommit`（本仓库 HEAD，取不到时为 `unknown`）。`tool/call` 与 `tool/result` 都带 `stepIndex`（0 基）、`timestamp`（ISO-8601）、`promptTokens` / `completionTokens`；`tool/result` 另有 `durationMs` 与结构化 `error: { code, retryable, message }`。`write_file` / `edit_file` 的结果还带 `stateBefore` / `stateAfter`（路径、SHA-256、字节数）与 `unifiedDiff`。
+
+同一目录下的 `traces/trace.jsonl` 是跨会话的事件镜像，每行与会话日志一致，靠 `sessionId` 区分；单机轨迹分析直接读它即可，不必逐个会话文件扫。
+
 ## 目录
 
 ```text

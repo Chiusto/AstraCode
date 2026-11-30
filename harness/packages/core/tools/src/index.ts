@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { ToolSchema } from '../../../llm/llm/src/index.ts'
 import { TextRetainer } from '../../../util/output-retention/src/index.ts'
 import type { ToolContext, ToolDefinition, ToolModelInput, ToolResult } from './contracts.ts'
+import { fileState, unifiedDiff } from './diff.ts'
 import { TERMINAL_OUTPUT_BYTES, retainText } from './presentation.ts'
 
 export {
@@ -64,7 +65,18 @@ function shellOption(): string | boolean {
   return shellCache
 }
 
-const ok = (content: string, summary: string, diff?: ToolResult['diff']): ToolResult => ({ content, isError: false, summary, ...diff ? { diff } : {} })
+const ok = (
+  content: string,
+  summary: string,
+  diff?: ToolResult['diff'],
+  fileChange?: ToolResult['fileChange'],
+): ToolResult => ({
+  content,
+  isError: false,
+  summary,
+  ...diff ? { diff } : {},
+  ...fileChange === undefined ? {} : { fileChange },
+})
 const fail = (content: string, summary: string): ToolResult => ({ content, isError: true, summary })
 
 function requireString(args: Record<string, unknown>, key: string): string {
@@ -220,14 +232,19 @@ async function writeFile(args: Record<string, unknown>, ctx: ToolContext): Promi
   if (content === undefined) return fail('参数 content 必须是字符串', '缺少内容')
   mkdirSync(dirname(path), { recursive: true })
   const existed = existsSync(path)
-  const before = existed && statSync(path).size <= MAX_FILE_BYTES ? readFileSync(path, 'utf8') : ''
+  const beforeText = existed && statSync(path).size <= MAX_FILE_BYTES ? readFileSync(path, 'utf8') : undefined
   writeFileSync(path, content, 'utf8')
   const bytes = Buffer.byteLength(content, 'utf8')
   const lines = content === '' ? 0 : content.replace(/\r?\n$/, '').split(/\r?\n/).length
   return ok(
     `${existed ? '已覆盖' : '已创建'} ${path}（${bytes} 字节，${lines} 行）`,
     `${existed ? '覆盖' : '创建'} ${path} · ${lines} 行`,
-    { before, after: content },
+    { before: beforeText ?? '', after: content },
+    {
+      stateBefore: beforeText === undefined ? null : fileState(path, beforeText),
+      stateAfter: fileState(path, content),
+      unifiedDiff: unifiedDiff(beforeText ?? '', content, path),
+    },
   )
 }
 
@@ -248,7 +265,16 @@ async function editFile(args: Record<string, unknown>, ctx: ToolContext): Promis
   }
   const next = replaceAll ? text.split(oldString).join(newString) : text.replace(oldString, newString)
   writeFileSync(path, next, 'utf8')
-  return ok(`已修改 ${path}（替换 ${replaceAll ? count : 1} 处）`, `修改 ${path} · ${replaceAll ? count : 1} 处`, { before: text, after: next })
+  return ok(
+    `已修改 ${path}（替换 ${replaceAll ? count : 1} 处）`,
+    `修改 ${path} · ${replaceAll ? count : 1} 处`,
+    { before: text, after: next },
+    {
+      stateBefore: fileState(path, text),
+      stateAfter: fileState(path, next),
+      unifiedDiff: unifiedDiff(text, next, path),
+    },
+  )
 }
 
 /** List one directory. */

@@ -19,9 +19,10 @@ import { retryRequest } from '../../../llm/llm-retry/src/index.ts'
 import type { RetryDecision, RetryRequest } from '../../../llm/llm-retry/src/index.ts'
 import type { Agent, ModelSelection } from '../../agent/src/index.ts'
 import type { TurnEndReason } from '../../session/src/index.ts'
-import { ToolCallRecovery } from '../../session/src/index.ts'
+import { ToolCallRecovery, createTraceId } from '../../session/src/index.ts'
 import type { ToolDefinition, ToolExecutionResult, ToolExecutor } from '../../tools/src/index.ts'
 import type { CompactionEngine } from '../../../compaction/compaction/src/index.ts'
+import { harnessGitCommit, hashToolset, sha256 } from './run-info.ts'
 import { injectTimeContext } from '../../../context/time-context/src/index.ts'
 import type { TimeContextConfig } from '../../../context/time-context/src/index.ts'
 
@@ -68,6 +69,8 @@ export interface TurnResult {
   steps: number
   seconds: number
   usage: TokenUsage
+  /** Trace id recorded in this turn's `turn/start`; quote it in bug reports. */
+  traceId: string
 }
 
 /** Internal signal that the caller cancelled the turn. */
@@ -76,6 +79,25 @@ class TurnAbortedError extends Error {
 }
 
 type StepEnd = 'completed' | 'max-tokens'
+
+const RETRYABLE_TOOL_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'OVERLOADED'])
+
+/** Normalize one tool failure into the trace error shape. */
+function structuredToolError(result: ToolExecutionResult): {
+  code: string
+  retryable: boolean
+  message: string
+  name?: string
+} {
+  const info = result.isError ? result.error.info : undefined
+  const code = info?.code ?? 'TOOL_ERROR'
+  return {
+    code,
+    retryable: RETRYABLE_TOOL_CODES.has(code),
+    message: result.isError ? result.error.message : '',
+    ...info?.name === undefined ? {} : { name: info.name },
+  }
+}
 
 /** Run one user turn to completion. The caller owns the agent's running status. */
 export async function runTurn(
@@ -88,9 +110,17 @@ export async function runTurn(
   const { session } = agent
   const { signal } = input
   const turn = session.nextTurn
+  const traceId = createTraceId()
   const started = Date.now()
   const usage: TokenUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 }
   const model = agent.options.model ?? options.selection.model
+  const systemPrompt = options.systemPrompt()
+  const runStart = {
+    model,
+    promptHash: sha256(systemPrompt),
+    toolsetHash: hashToolset(options.tools),
+    harnessGitCommit: harnessGitCommit(),
+  }
   const maxTokens = agent.options.maxTokens ?? options.maxTokens ?? llm.defaultMaxTokens
   const temperature = agent.options.temperature ?? options.temperature
   const schemas: readonly ToolSchema[] = options.executor.describe(options.tools).schemas
@@ -156,12 +186,12 @@ export async function runTurn(
         provider: llm.provider,
         model,
         maxTokens,
-        systemPrompt: options.systemPrompt(),
+        systemPrompt,
         tools: schemas,
       })
       const assembler = new BlockAssembler()
       try {
-        for await (const chunk of llm.stream({ model, messages: session.messages, tools: schemas, maxTokens, temperature, signal })) {
+        for await (const chunk of llm.stream({ model, messages: session.messages, tools: schemas, maxTokens, temperature, signal, traceId })) {
           assembler.push(chunk)
           if (chunk.type === 'text') hooks.onText(chunk.text)
           else if (chunk.type === 'reasoning') hooks.onReasoning(chunk.text)
@@ -209,21 +239,42 @@ export async function runTurn(
       if (response.finish.kind === 'max-tokens') return 'max-tokens'
       if (response.toolCalls.length === 0) return 'completed'
 
+      const stepUsage = response.usage
+      const usageFields = stepUsage === undefined
+        ? {}
+        : { promptTokens: stepUsage.inputTokens, completionTokens: stepUsage.outputTokens }
+      const callTimestamp = new Date().toISOString()
       for (const call of response.toolCalls) {
-        session.append('tool/call', { ...turnStep, callId: call.id, name: call.name, arguments: call.arguments })
+        session.append('tool/call', {
+          ...turnStep,
+          stepIndex: step - 1,
+          timestamp: callTimestamp,
+          callId: call.id,
+          name: call.name,
+          arguments: call.arguments,
+          ...usageFields,
+        })
         hooks.onToolCall?.(call)
       }
-      const batch = await options.executor.execute({ calls: response.toolCalls, signal, cwd: session.cwd }, options.tools)
-      batch.results.forEach(({ callId, result }, index) => {
+      const batch = await options.executor.execute(
+        { calls: response.toolCalls, signal, cwd: session.cwd, traceId },
+        options.tools,
+      )
+      batch.results.forEach(({ callId, result, durationMs }, index) => {
         const call = response.toolCalls[index]
         session.append('tool/result', {
           ...turnStep,
+          stepIndex: step - 1,
+          timestamp: new Date().toISOString(),
+          durationMs: durationMs ?? 0,
+          ...usageFields,
           message: {
             role: 'tool',
             tool_call_id: callId,
             content: result.isError ? `Error: ${result.content}` : result.content,
           },
-          ...result.isError ? { error: result.error.info ?? { name: 'ToolError', code: 'TOOL_ERROR' } } : {},
+          ...result.isError ? { error: structuredToolError(result) } : {},
+          ...result.fileChange === undefined ? {} : result.fileChange,
         }, { surfaceOp: 'append' })
         if (call !== undefined) hooks.onToolResult?.(call, result)
       })
@@ -231,8 +282,9 @@ export async function runTurn(
     }
   }
 
+  session.beginTurn(turn, traceId)
+  session.append('run/start', { turn, traceId, ...runStart })
   session.append('user/message', { message: { role: 'user', content: input.text }, source: { kind: 'user' } }, { surfaceOp: 'append' })
-  session.append('turn/start', { turn })
 
   let ended: StepEnd | null = null
   try {
@@ -297,5 +349,6 @@ export async function runTurn(
     steps,
     seconds: (Date.now() - started) / 1000,
     usage,
+    traceId,
   }
 }
