@@ -1,0 +1,20 @@
+diff --git a/src/routes/checkout.ts b/src/routes/checkout.ts
+--- a/src/routes/checkout.ts
++++ b/src/routes/checkout.ts
+@@ -91,2 +91,3 @@
+                 const taxCents = quote.lines.reduce((sum, line) => sum + taxForAmount(line.lineTotalCents), 0)
+-                return { ...quote, taxCents, totalCents: quote.subtotalCents - quote.discountCents + taxCents }
++                const totalCents = quote.subtotalCents - quote.discountCents + taxCents
++                return { ...quote, taxCents, totalCents, total_cents: totalCents }
+diff --git a/src/services/order.ts b/src/services/order.ts
+--- a/src/services/order.ts
++++ b/src/services/order.ts
+@@ -33,3 +33,5 @@
+     amount_cents: number
++    /** Canonical name from API v2; `amount_cents` stays for one release. */
++    total_cents: number
+     paid_cents: number
+@@ -68,3 +70,4 @@
+         amount_cents: order.totalCents,
++        total_cents: order.totalCents,
+         paid_cents: order.paidCents,

@@ -115,4 +115,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 
 | 2026-11-30 | `d7f040c37f69effe37bf8b41bfc59149` | B2 首批：Oracle 入库门禁与 T01–T04 | `eval` | `eval/oracle.ts`、`eval/oracle/{patch.ts,tests/patch.test.ts}`、`eval/tasks/T01_refund_partial/**`、`eval/tasks/T02_cancel_idempotency/**`、`eval/tasks/T03_tax_rounding/**`、`eval/tasks/T04_preview_mismatch/**`、`eval/fixtures/shopapi/src/routes/checkout.ts`、`eval/fixtures/shopapi/tests/public/baseline/refund.test.ts`、`CHANGES.md` | 10 题与自动 Oracle 是 Gate 1/2 的前置；靶场增补 `refund` 入口与预览逐行计税缺口作为题目基线，既有 39 个基线用例保持全绿 |
 
+| 2026-11-30 | `d7f040c37f69effe37bf8b41bfc59149` | B2 续：T05–T08 | `eval` | `eval/tasks/T05_error_codes/**`、`eval/tasks/T06_wire_fields/**`、`eval/tasks/T07_coupon_window/**`、`eval/tasks/T08_business_day/**`、`CHANGES.md` | 补齐错误码、序列化兼容、券有效期闭区间与跨时区营业日四类场景；每题均通过 Oracle 三步校验，题面无 F*/H* 泄露 |
+
 （B 轨代码变更仅 `eval/` 与根配置；A 轨提交见对应的 Harness 分支，不在本分支内。）

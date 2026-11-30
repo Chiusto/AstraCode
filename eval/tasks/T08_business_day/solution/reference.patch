@@ -1,0 +1,14 @@
+diff --git a/src/utils/time.ts b/src/utils/time.ts
+--- a/src/utils/time.ts
++++ b/src/utils/time.ts
+@@ -14,3 +14,4 @@
+ export function businessDateKey(date: Date): string {
+-    return date.toISOString().slice(0, 10)
++    const shifted = new Date(date.getTime() + BUSINESS_OFFSET_MINUTES * 60_000)
++    return shifted.toISOString().slice(0, 10)
+ }
+@@ -19,3 +20,3 @@
+ export function startOfBusinessDay(date: Date): Date {
+-    return new Date(`${businessDateKey(date)}T00:00:00.000Z`)
++    return new Date(`${businessDateKey(date)}T00:00:00.000+08:00`)
+ }
