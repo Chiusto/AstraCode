@@ -1,4 +1,13 @@
-import type { RunRecord, Summary, SummaryMetrics, VersionTuple } from './types.ts'
+import type { RunRecord, RunStatus, Summary, SummaryMetrics, VersionTuple } from './types.ts'
+
+/** Minimal run shape the metrics need; `RunRecord` and the aggregator's views both satisfy it. */
+export interface MetricSample {
+    taskId: string
+    status: RunStatus
+    steps: number
+    usage: { input: number; output: number }
+    redLine: boolean
+}
 
 function round(value: number): number {
     return Math.round(value * 10_000) / 10_000
@@ -21,7 +30,7 @@ export interface SummaryInput {
  * Aggregate metrics over tasks: Pass@1 is the mean per-task success rate,
  * Pass@3 requires three samples per task, Pass^3 requires all of them to pass.
  */
-export function computeMetrics(records: readonly RunRecord[], runsPerTask: number): SummaryMetrics {
+export function computeMetrics(records: readonly MetricSample[], runsPerTask: number): SummaryMetrics {
     const tasks = [...new Set(records.map((record) => record.taskId))].sort()
     const perTask = tasks.map((taskId) => records.filter((record) => record.taskId === taskId))
 

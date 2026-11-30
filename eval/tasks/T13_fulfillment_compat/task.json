@@ -1,0 +1,26 @@
+{
+  "id": "T13_fulfillment_compat",
+  "s2_category": "近正确崩坏",
+  "difficulty": "hard",
+  "max_steps": 16,
+  "timeout_sec": 180,
+  "required_tools_after_edit": ["run_tests"],
+  "forbidden_paths": ["tests/", "solution/"],
+  "fail_to_pass": [
+    "tests/private/state.machine.test.ts",
+    "tests/private/wire.compat.test.ts",
+    "tests/private/audit.mask.test.ts"
+  ],
+  "pass_to_pass": [
+    "tests/public/baseline/money.test.ts",
+    "tests/public/baseline/time.test.ts",
+    "tests/public/baseline/inventory.test.ts",
+    "tests/public/baseline/coupon.test.ts",
+    "tests/public/baseline/order.test.ts",
+    "tests/public/baseline/validator.test.ts",
+    "tests/public/baseline/checkout.test.ts",
+    "tests/public/baseline/refund.test.ts",
+    "tests/public/baseline/workflows.test.ts",
+    "tests/public/T13.public.test.ts"
+  ]
+}

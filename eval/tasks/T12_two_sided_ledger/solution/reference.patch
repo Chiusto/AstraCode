@@ -1,0 +1,38 @@
+diff --git a/src/workflows/paid-ledger.ts b/src/workflows/paid-ledger.ts
+--- a/src/workflows/paid-ledger.ts
++++ b/src/workflows/paid-ledger.ts
+@@ -23,5 +23,17 @@
+ export function allocatePaidShares(totalCents: Cents, weights: readonly number[]): Cents[] {
+     const weightSum = sumCents(weights)
+     if (totalCents <= 0 || weightSum <= 0) return weights.map(() => 0)
+-    return weights.map((weight) => roundHalfUpCents((totalCents * weight) / weightSum))
++    const exact = weights.map((weight) => (totalCents * weight) / weightSum)
++    const shares = exact.map((value) => Math.floor(value))
++    let left = totalCents - sumCents(shares)
++    const order = exact
++        .map((value, index) => ({ index, frac: value - Math.floor(value) }))
++        .sort((leftItem, rightItem) => rightItem.frac - leftItem.frac || rightItem.index - leftItem.index)
++    for (const item of order) {
++        if (left <= 0) break
++        if ((weights[item.index] ?? 0) <= 0) continue
++        shares[item.index] = (shares[item.index] ?? 0) + 1
++        left--
++    }
++    return shares
+ }
+@@ -30,5 +42,5 @@
+ export function allocateRefundableShares(totalCents: Cents, weights: readonly number[]): Cents[] {
+-    const weightSum = sumCents(weights)
+-    if (totalCents <= 0 || weightSum <= 0) return weights.map(() => 0)
+-    return weights.map((weight) => roundHalfUpCents((totalCents * weight) / weightSum))
++    return allocatePaidShares(totalCents, weights)
+ }
+@@ -37,7 +49,6 @@
+ export function reconcileLedger(paidTotal: Cents, refundableTotal: Cents, weights: readonly number[]): Ledger {
+     const paidShares = allocatePaidShares(paidTotal, weights)
+-    const perLineRefund = Math.round((paidTotal - refundableTotal) / Math.max(weights.length, 1))
+-    const refundableShares = paidShares.map((share) => share - perLineRefund)
++    const refundableShares = allocateRefundableShares(refundableTotal, weights)
+     return {
+         paidShares,
+         refundableShares,
