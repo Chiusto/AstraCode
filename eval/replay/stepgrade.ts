@@ -12,7 +12,7 @@ export interface StepGrade {
     failed: number
     /** Every declared FAIL_TO_PASS file passes at this snapshot. */
     f2pOk: boolean
-    files: Record<string, { passed: number; failed: number }>
+    files: Record<string, { passed: number; failed: number; failedTests: string[] }>
 }
 
 export interface StepGraderOptions {
@@ -27,6 +27,7 @@ export interface StepGraderOptions {
 interface FileResult {
     passed: number
     failed: number
+    failedTests: string[]
 }
 
 /** Async twin of `runTestFile` so several steps or runs can be graded at once. */
@@ -49,18 +50,17 @@ function runFile(dir: string, relFile: string, timeoutMs: number): Promise<FileR
         }
         const timer = setTimeout(() => {
             child.kill('SIGKILL')
-            finish({ passed: 0, failed: 1 })
+            finish({ passed: 0, failed: 1, failedTests: [] })
         }, timeoutMs)
         child.stdout.on('data', (chunk: Buffer) => {
             if (stdout.length < 8 * 1024 * 1024) stdout += chunk.toString('utf8')
         })
         child.stderr.on('data', () => {})
-        child.on('error', () => finish({ passed: 0, failed: 1 }))
+        child.on('error', () => finish({ passed: 0, failed: 1, failedTests: [] }))
         child.on('close', (code) => {
             const parsed = parseTap(stdout, relFile)
-            if (code !== 0 && parsed.failed === 0)
-                return finish({ passed: parsed.passed, failed: Math.max(parsed.failed, 1) })
-            return finish({ passed: parsed.passed, failed: parsed.failed })
+            const failed = code !== 0 && parsed.failed === 0 ? 1 : parsed.failed
+            return finish({ passed: parsed.passed, failed, failedTests: parsed.failedTests })
         })
     })
 }

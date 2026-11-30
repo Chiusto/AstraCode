@@ -91,3 +91,10 @@ export function functionTextAt(lines: readonly string[], line: number): string |
     if (hit === null) return null
     return lines.slice(hit.start - 1, hit.end).join('\n')
 }
+
+/** Text of a named function body, or null when the file does not declare it. */
+export function functionTextByName(lines: readonly string[], name: string): string | null {
+    const range = functionRanges(lines).find((candidate) => candidate.name === name)
+    if (range === undefined) return null
+    return lines.slice(range.start - 1, range.end).join('\n')
+}

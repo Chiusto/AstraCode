@@ -4,12 +4,18 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadTask } from './runner/task.ts'
 import type { TaskBundle } from './runner/types.ts'
+import { detectCollapse } from './replay/collapse.ts'
+import type { CollapseReport } from './replay/collapse.ts'
+import { consensusFor } from './replay/consensus.ts'
+import type { TaskConsensus } from './replay/consensus.ts'
+import { renderMarkdown } from './replay/report.ts'
+import type { ReportRow } from './replay/report.ts'
 import { replayTrace } from './replay/state.ts'
 import type { ReplayOutcome } from './replay/state.ts'
-import { evaluateTrace } from './replay/trajeval.ts'
-import type { TrajectoryEval } from './replay/trajeval.ts'
 import { gradeStep, pool } from './replay/stepgrade.ts'
 import type { StepGrade } from './replay/stepgrade.ts'
+import { evaluateTrace, targetAnchors } from './replay/trajeval.ts'
+import type { TrajectoryEval } from './replay/trajeval.ts'
 
 interface RunTarget {
     taskId: string
@@ -28,8 +34,10 @@ export interface RunReport {
     taskId: string
     runIdx: number
     runDir: string
-    /** Run status recorded by the runner (`passed` means the final workspace was green). */
+    /** Status recorded by the runner (`passed` means the final workspace was green). */
     status: string | null
+    /** Final workspace graded green, from the record or the re-graded snapshot. */
+    passed: boolean
     complete: boolean
     edits: number
     replayed: number
@@ -39,15 +47,17 @@ export interface RunReport {
     /** Failure bucket; `Passed` for green runs, which the cascade does not apply to. */
     bucket: string
     steps: StepReport[] | null
+    final: StepGrade | null
     /** First edit whose private suite is fully green, or null. */
     firstGreenStep: number | null
+    collapse: CollapseReport | null
 }
 
 const USAGE = `eval/replay.ts — 轨迹重放与过程诊断
 
 用法
   node eval/replay.ts --run <run 目录> [--steps]
-  node eval/replay.ts --job <job 目录> [--steps] [--json <path>]
+  node eval/replay.ts --job <job 目录> [--steps] [--collapse] [--consensus]
   node eval/replay.ts --job <job 目录> --verify
 
 选项
@@ -55,17 +65,30 @@ const USAGE = `eval/replay.ts — 轨迹重放与过程诊断
   --job <dir>         作业目录，扫描 runs/*/ 下所有 run
   --tasks <dir>       题目根目录，默认 eval/tasks
   --fixture <dir>     靶场目录，默认 eval/fixtures/shopapi
-  --steps             对每个变更步离线跑 tests/private（默认只做重放与 TRAJEVAL）
+  --steps             对每个变更步离线跑 tests/private
+  --collapse          标注 Coherence Collapse（隐含 --steps）
+  --consensus         计算离线 Parallel-Sample Consensus 上界（隐含 --steps）
+  --collapse-report <path>  写出 collapse_report.json（形态计数与逐条证据）
+  --report <path>     写出 Markdown 诊断报告
+  --json <path>       写出结构化重放报告
   --concurrency <n>   并行 run 数，默认 4
   --verify            逐步比对 stateAfter.sha256，存在断链则退出码 1
-  --json <path>       写出重放报告
   -h, --help          显示帮助
 `
 
 function parseArgs(argv: readonly string[]): Record<string, string> & { flags: Set<string> } {
     const values: Record<string, string> = {}
     const flags = new Set<string>()
-    const takesValue = new Set(['--run', '--job', '--tasks', '--fixture', '--json', '--concurrency'])
+    const takesValue = new Set([
+        '--run',
+        '--job',
+        '--tasks',
+        '--fixture',
+        '--json',
+        '--concurrency',
+        '--report',
+        '--collapse-report',
+    ])
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]
         if (!arg.startsWith('--')) throw new Error(`无法识别的参数：${arg}`)
@@ -100,6 +123,7 @@ interface AnalyzeOptions {
     fixtureDir: string
     tasksDir: string
     steps: boolean
+    collapse: boolean
     workRoot: string
     timeoutMs: number
 }
@@ -112,6 +136,7 @@ async function analyze(target: RunTarget, options: AnalyzeOptions): Promise<RunR
     const record = readRunRecord(target.dir)
 
     let steps: StepReport[] | null = null
+    let final: StepGrade | null = null
     let firstGreenStep: number | null = null
     if (options.steps && task !== null) {
         steps = []
@@ -124,23 +149,43 @@ async function analyze(target: RunTarget, options: AnalyzeOptions): Promise<RunR
                 timeoutMs: options.timeoutMs,
             })
             if (grade.f2pOk && firstGreenStep === null) firstGreenStep = step.index
-            steps.push({
-                index: step.index,
-                seq: step.edit.seq,
-                step: step.edit.step,
-                path: step.edit.path,
-                ...grade,
-            })
+            steps.push({ index: step.index, seq: step.edit.seq, step: step.edit.step, path: step.edit.path, ...grade })
         }
+        const last = steps.at(-1)
+        final =
+            last ??
+            (await gradeStep({
+                workspace: outcome.workspace,
+                task,
+                fixtureDir: options.fixtureDir,
+                workRoot: options.workRoot,
+                timeoutMs: options.timeoutMs,
+            }))
+        // An incomplete replay only knows a prefix, so its "final" grade is not the
+        // run's final state. Drop it instead of feeding a wrong sample to Consensus.
+        if (!outcome.complete) final = null
     }
 
-    const bucket = record.green ? 'Passed' : (trajeval?.bucket ?? 'Unclassified')
+    const passed = record.green || (final?.f2pOk === true && final.failed === 0)
+    const bucket = passed ? 'Passed' : (trajeval?.bucket ?? 'Unclassified')
+
+    let collapse: CollapseReport | null = null
+    if (options.collapse && task !== null && steps !== null && final !== null) {
+        collapse = detectCollapse({
+            outcome,
+            steps,
+            final,
+            anchors: targetAnchors(options.fixtureDir, taskDir),
+            passed,
+        })
+    }
 
     return {
         taskId: target.taskId,
         runIdx: target.runIdx,
         runDir: target.dir,
         status: record.status,
+        passed,
         complete: outcome.complete,
         edits: outcome.trace.edits.length,
         replayed: outcome.steps.length,
@@ -149,7 +194,9 @@ async function analyze(target: RunTarget, options: AnalyzeOptions): Promise<RunR
         trajeval,
         bucket,
         steps,
+        final,
         firstGreenStep,
+        collapse,
     }
 }
 
@@ -174,8 +221,11 @@ function readRunRecord(runDir: string): { status: string | null; green: boolean 
 
 function describe(report: RunReport): string {
     const head = `[replay] ${report.taskId} r${report.runIdx}`
-    const state = report.complete ? '完整' : 'replay_incomplete'
-    const parts = [`编辑 ${report.edits}`, `校验 ${report.replayed}/${report.edits}`, state]
+    const parts = [
+        `编辑 ${report.edits}`,
+        `校验 ${report.replayed}/${report.edits}`,
+        report.complete ? '完整' : 'replay_incomplete',
+    ]
     if (report.trajeval !== null) {
         const t = report.trajeval
         parts.push(
@@ -190,8 +240,31 @@ function describe(report: RunReport): string {
         parts.push(`步级绿 ${green}/${report.steps.length}`)
         if (report.firstGreenStep !== null) parts.push(`首次转绿 @步 ${report.firstGreenStep + 1}`)
     }
+    if (report.collapse !== null && report.collapse.primary !== null) parts.push(`崩溃 ${report.collapse.primary}`)
     if (report.drift !== null) parts.push(`断链 ${report.drift.path}@seq${report.drift.seq}`)
     return `${head} ${parts.join(' · ')}`
+}
+
+function toRow(report: RunReport): ReportRow {
+    const steps = report.steps
+    return {
+        taskId: report.taskId,
+        runIdx: report.runIdx,
+        status: report.status,
+        passed: report.passed,
+        complete: report.complete,
+        edits: report.edits,
+        replayed: report.replayed,
+        bucket: report.bucket,
+        search: report.trajeval === null ? null : [report.trajeval.search.precision, report.trajeval.search.recall],
+        read: report.trajeval === null ? null : [report.trajeval.read.precision, report.trajeval.read.recall],
+        edit: report.trajeval === null ? null : [report.trajeval.edit.precision, report.trajeval.edit.recall],
+        stepsGreen: steps === null ? null : steps.filter((step) => step.f2pOk).length,
+        stepsTotal: steps === null ? null : steps.length,
+        firstGreenStep: report.firstGreenStep,
+        collapse: report.collapse === null || report.collapse.primary === null ? [] : [report.collapse.primary],
+        drift: report.drift === null ? null : `${report.drift.path}@seq${report.drift.seq}`,
+    }
 }
 
 async function main(): Promise<number> {
@@ -218,9 +291,9 @@ async function main(): Promise<number> {
         return 2
     }
 
+    const needSteps = args.flags.has('--steps') || args.flags.has('--collapse') || args.flags.has('--consensus')
     const workRoot = mkdtempSync(join(tmpdir(), 'astra-replay-'))
     const reports: RunReport[] = new Array(targets.length)
-
     try {
         await pool(
             targets.map((target, index) => ({ target, index })),
@@ -229,7 +302,8 @@ async function main(): Promise<number> {
                 reports[item.index] = await analyze(item.target, {
                     fixtureDir,
                     tasksDir,
-                    steps: args.flags.has('--steps'),
+                    steps: needSteps,
+                    collapse: args.flags.has('--collapse'),
                     workRoot,
                     timeoutMs: 30_000,
                 })
@@ -246,22 +320,90 @@ async function main(): Promise<number> {
     const complete = reports.filter((item) => item.complete).length
     const rate = reports.length === 0 ? 0 : (complete / reports.length) * 100
     const buckets = new Map<string, number>()
-    for (const report of reports) {
-        const bucket = report.bucket
-        buckets.set(bucket, (buckets.get(bucket) ?? 0) + 1)
-    }
-    const bucketLine = [...buckets].map(([name, count]) => `${name} ${count}`).join(' · ')
+    for (const report of reports) buckets.set(report.bucket, (buckets.get(report.bucket) ?? 0) + 1)
     process.stdout.write(
         `重放完整 ${complete}/${reports.length} (${rate.toFixed(1)}%) · 编辑步 ${edits} · 校验 ${replayed} · 断链 ${reports.length - complete}\n`,
     )
-    process.stdout.write(`归因桶：${bucketLine}\n`)
+    process.stdout.write(`归因桶：${[...buckets].map(([name, count]) => `${name} ${count}`).join(' · ')}\n`)
+
+    const consensus: TaskConsensus[] = []
+    if (args.flags.has('--consensus')) {
+        const byTask = new Map<string, StepGrade[]>()
+        for (const report of reports) {
+            if (report.final === null) continue
+            const list = byTask.get(report.taskId) ?? []
+            list.push(report.final)
+            byTask.set(report.taskId, list)
+        }
+        for (const [taskId, finals] of [...byTask].sort()) {
+            const taskDir = join(tasksDir, taskId)
+            if (!existsSync(join(taskDir, 'task.json'))) continue
+            consensus.push(consensusFor(taskId, loadTask(taskDir), finals))
+        }
+        const bound = consensus.filter((item) => item.upperBoundGreen).length
+        process.stdout.write(`Consensus 上界（offline_oracle_upper_bound）：${bound}/${consensus.length} 题可覆盖\n`)
+    }
+
+    if (args.flags.has('--collapse')) {
+        const collapsed = reports.filter((report) => report.collapse !== null && report.collapse.primary !== null)
+        const shapes = new Map<string, number>()
+        for (const report of collapsed) {
+            const primary = report.collapse?.primary ?? ''
+            shapes.set(primary, (shapes.get(primary) ?? 0) + 1)
+        }
+        process.stdout.write(
+            `Collapse 标注：${collapsed.length} 条轨迹 · ${[...shapes].map(([name, count]) => `${name} ${count}`).join(' · ') || '无'}\n`,
+        )
+    }
+
+    if (args['--collapse-report'] !== undefined) {
+        const path = resolve(args['--collapse-report'])
+        mkdirSync(dirname(path), { recursive: true })
+        const failing = reports.filter((report) => !report.passed)
+        const counts: Record<string, number> = {}
+        for (const report of failing) {
+            const shape = report.collapse?.primary ?? 'Unclassified'
+            counts[shape] = (counts[shape] ?? 0) + 1
+        }
+        const payload = {
+            generatedAt: new Date().toISOString(),
+            totalRuns: reports.length,
+            failingRuns: failing.length,
+            counts,
+            runs: failing.map((report) => ({
+                taskId: report.taskId,
+                runIdx: report.runIdx,
+                shapes:
+                    report.collapse === null
+                        ? []
+                        : {
+                              midwayRegression: report.collapse.midwayRegression,
+                              overwrite: report.collapse.overwrite,
+                              thrash: report.collapse.thrash,
+                              nearCorrect: report.collapse.nearCorrect,
+                              primary: report.collapse.primary,
+                              evidence: report.collapse.evidence,
+                          },
+            })),
+        }
+        writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+        process.stdout.write(`Collapse 报告 → ${path}\n`)
+    }
 
     if (args['--json'] !== undefined) {
         const path = resolve(args['--json'])
         mkdirSync(dirname(path), { recursive: true })
-        const payload = { fixture: fixtureDir, generatedAt: new Date().toISOString(), runs: reports }
+        const payload = { fixture: fixtureDir, generatedAt: new Date().toISOString(), runs: reports, consensus }
         writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
         process.stdout.write(`报告 → ${path}\n`)
+    }
+
+    if (args['--report'] !== undefined) {
+        const path = resolve(args['--report'])
+        mkdirSync(dirname(path), { recursive: true })
+        const markdown = renderMarkdown({ runs: reports.map(toRow), consensus, fixture: fixtureDir })
+        writeFileSync(path, markdown, 'utf8')
+        process.stdout.write(`Markdown → ${path}\n`)
     }
 
     if (args.flags.has('--verify')) return reports.every((item) => item.complete) ? 0 : 1
