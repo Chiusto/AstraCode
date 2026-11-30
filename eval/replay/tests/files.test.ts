@@ -76,3 +76,19 @@ test('loadWorkspace 跳过 tests 与 instruction', () => {
     assert.equal(workspace.files.has('instruction.md'), false)
     assert.equal(workspace.files.has('src/utils/money.ts'), true)
 })
+
+test('write_file 覆盖已有文件是整文件替换而非前插', () => {
+    const workspace = { files: new Map([['src/a.ts', 'old line 1\nold line 2\n']]) }
+    const diff = [
+        '--- /dev/null',
+        '+++ b/src/a.ts',
+        '@@ -0,0 +1,2 @@',
+        '+export const fresh = 1',
+        '+export const fresh2 = 2',
+        '',
+    ].join('\n')
+    const result = applyEdit(workspace, { path: 'src/a.ts', diff })
+    assert.equal(result.ok, true)
+    assert.equal(result.created, false)
+    assert.equal(workspace.files.get('src/a.ts'), 'export const fresh = 1\nexport const fresh2 = 2\n')
+})

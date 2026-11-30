@@ -114,6 +114,12 @@ export interface ApplyResult {
     created?: boolean
 }
 
+/** `write_file` emits a whole-file diff from /dev/null, even when it overwrites an existing file. */
+export function isFullReplacement(diff: string): boolean {
+    const hunks = parseHunks(diff)
+    return hunks.length === 1 && hunks[0].oldStart === 0 && hunks[0].oldCount === 0
+}
+
 /** Apply one recorded edit in place; the workspace is left untouched on failure. */
 export function applyEdit(workspace: Workspace, edit: { path: string; diff: string }): ApplyResult {
     if (edit.path.startsWith('..') || edit.path.includes('/../')) {
@@ -121,11 +127,13 @@ export function applyEdit(workspace: Workspace, edit: { path: string; diff: stri
     }
     const current = workspace.files.get(edit.path)
     const created = current === undefined
+    const replacement = isFullReplacement(edit.diff)
     try {
-        const applied = applyHunks(current ?? '', parseHunks(edit.diff))
-        // A brand-new file has no context line to carry the trailing newline, so the
-        // rewrite ends without one; `git diff` prints the newline but never as content.
-        const next = created && edit.diff.endsWith('\n') && !applied.endsWith('\n') ? `${applied}\n` : applied
+        // A whole-file rewrite must discard the old text, not prepend to it.
+        const applied = applyHunks(replacement ? '' : (current ?? ''), parseHunks(edit.diff))
+        // A full rewrite has no context line to carry the trailing newline, so the
+        // diff prints the newline but never as content.
+        const next = replacement && edit.diff.endsWith('\n') && !applied.endsWith('\n') ? `${applied}\n` : applied
         workspace.files.set(edit.path, next)
         return { path: edit.path, ok: true, created }
     } catch (error) {

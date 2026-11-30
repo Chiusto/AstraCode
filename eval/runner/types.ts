@@ -99,6 +99,8 @@ export interface GradeReport {
 export interface RunRecord {
     taskId: string
     runIdx: number
+    /** Step budget actually used for this run (task default or CLI override). */
+    maxSteps?: number
     status: RunStatus
     cached: boolean
     attempts: number

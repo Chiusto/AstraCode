@@ -39,6 +39,8 @@ export interface JobOptions {
     fixtureDir: string
     invoker: Invoker
     maxAttempts?: number
+    /** Override every task's `max_steps`, used for budget calibration runs. */
+    maxSteps?: number
     keepSandbox?: boolean
     testTimeoutMs?: number
     sleep?: (ms: number) => Promise<void>
@@ -135,6 +137,7 @@ async function runOne(options: RunOneOptions): Promise<RunRecord> {
     const record: RunRecord = {
         taskId: task.spec.id,
         runIdx,
+        maxSteps: task.spec.maxSteps,
         status,
         cached: false,
         attempts,
@@ -171,8 +174,13 @@ export async function runJob(options: JobOptions): Promise<Summary> {
     const records: RunRecord[] = []
     let version: VersionTuple | null = null
 
-    for (const task of options.tasks) {
-        const fingerprint = `${contentFingerprint(options.fixtureDir, task)}:${suiteHash}`
+    const tasks =
+        options.maxSteps === undefined
+            ? options.tasks
+            : options.tasks.map((task) => ({ ...task, spec: { ...task.spec, maxSteps: options.maxSteps as number } }))
+
+    for (const task of tasks) {
+        const fingerprint = `${contentFingerprint(options.fixtureDir, task, options.maxSteps)}:${suiteHash}`
         for (let runIdx = 0; runIdx < options.runs; runIdx++) {
             const sandboxDir = join(root, `${task.spec.id}__r${runIdx}`)
             const gradeDir = `${sandboxDir}__grade`
@@ -244,6 +252,7 @@ interface CliOptions {
     exec?: string
     fixture: string
     maxAttempts: number
+    maxSteps?: number
     keepSandbox: boolean
     selfCheck: boolean
 }
@@ -263,6 +272,7 @@ const HELP = `eval/runner.ts — 隔离评测 Runner
   --model <id>          模型 id，默认取 ASTRA_AGENT_MODEL 或 deepseek-chat
   --exec <cmd>          用脚本代替真实 Agent（在沙箱内执行，便于 Oracle 自检）
   --fixture <dir>       靶场目录，默认 eval/fixtures/shopapi
+  --max-steps <n>       覆盖题目 max_steps（用于预算标定，写入缓存指纹）
   --max-attempts <n>    限流重试上限，默认 3
   --keep-sandbox        保留沙箱与评分副本
   --self-check          跑内置端到端自检
@@ -313,6 +323,10 @@ function parseCli(argv: readonly string[]): CliOptions {
                 break
             case '--fixture':
                 options.fixture = resolve(value(index, flag))
+                index++
+                break
+            case '--max-steps':
+                options.maxSteps = Math.max(1, Number(value(index, flag)) || 1)
                 index++
                 break
             case '--max-attempts':
@@ -368,6 +382,7 @@ async function main(): Promise<number> {
         fixtureDir: options.fixture,
         invoker,
         maxAttempts: options.maxAttempts,
+        maxSteps: options.maxSteps,
         keepSandbox: options.keepSandbox,
         onEvent: (line) => process.stdout.write(`${line}\n`),
     })

@@ -53,3 +53,18 @@ test('suiteFingerprint 在同一份源码上稳定', () => {
     assert.equal(suiteFingerprint(), suiteFingerprint())
     assert.match(suiteFingerprint(), /^[0-9a-f]{64}$/)
 })
+
+test('contentFingerprint 把步数覆盖计入，避免不同预算误命中缓存', () => {
+    const root = mkdtempSync(join(tmpdir(), 'astra-cache-'))
+    const fixture = join(root, 'fixture')
+    mkdirSync(join(fixture, 'src'), { recursive: true })
+    mkdirSync(join(fixture, 'tests', 'public'), { recursive: true })
+    writeFileSync(join(fixture, 'package.json'), '{}', 'utf8')
+    writeFileSync(join(fixture, 'src', 'a.ts'), 'a', 'utf8')
+    writeFileSync(join(fixture, 'tests', 'public', 'a.test.ts'), 'a', 'utf8')
+    const task = makeTask(root)
+
+    assert.equal(contentFingerprint(fixture, task, 10), contentFingerprint(fixture, task, 10))
+    assert.notEqual(contentFingerprint(fixture, task, 10), contentFingerprint(fixture, task, 12))
+    assert.notEqual(contentFingerprint(fixture, task), contentFingerprint(fixture, task, 10))
+})

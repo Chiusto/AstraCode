@@ -40,14 +40,14 @@ export function suiteFingerprint(): string {
 }
 
 /** Content fingerprint of the fixture and one task, guarding cached runs. */
-export function contentFingerprint(fixtureDir: string, task: TaskBundle): string {
+export function contentFingerprint(fixtureDir: string, task: TaskBundle, maxSteps?: number): string {
     const fixture = {
         src: hashTree(join(fixtureDir, 'src')),
         tests: hashTree(join(fixtureDir, 'tests', 'public')),
         packageJson: hashTree(fixtureDir, ['package.json']),
     }
     const taskFiles = hashTree(task.paths.root)
-    return createHash('sha256').update(JSON.stringify({ fixture, taskFiles }), 'utf8').digest('hex')
+    return createHash('sha256').update(JSON.stringify({ fixture, taskFiles, maxSteps }), 'utf8').digest('hex')
 }
 
 export function runRecordPath(jobDir: string, taskId: string, runIdx: number): string {
