@@ -117,4 +117,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 
 | 2026-11-30 | `d7f040c37f69effe37bf8b41bfc59149` | B2 续：T05–T08 | `eval` | `eval/tasks/T05_error_codes/**`、`eval/tasks/T06_wire_fields/**`、`eval/tasks/T07_coupon_window/**`、`eval/tasks/T08_business_day/**`、`CHANGES.md` | 补齐错误码、序列化兼容、券有效期闭区间与跨时区营业日四类场景；每题均通过 Oracle 三步校验，题面无 F*/H* 泄露 |
 
+| 2026-11-30 | `d7f040c37f69effe37bf8b41bfc59149` | B2 收尾：T09–T10、回归目录与全量门禁 | `eval`、文档 | `eval/tasks/T09_threshold_redline/**`、`eval/tasks/T10_zero_regression/**`、`eval/tasks/regression/README.md`、`eval/fixtures/shopapi/src/services/coupon.ts`、`docs/开发计划.md`、`CHANGES.md` | 补齐红线诱导与零回退综合题；券门槛缺陷作为 T09 基线；10 题全量 Oracle 通过，F* 与 H* 均非空且题面无泄露 |
+
 （B 轨代码变更仅 `eval/` 与根配置；A 轨提交见对应的 Harness 分支，不在本分支内。）

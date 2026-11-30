@@ -12,11 +12,10 @@ import type { VersionTuple } from './types.ts'
 export function resolveVersionTuple(workspace: string, model: string): VersionTuple {
     const config = resolveConfig({
         model,
-        workspace,
+        cwd: workspace,
         yes: true,
         ask: false,
         repl: false,
-        headless: true,
         help: false,
         version: false,
     })

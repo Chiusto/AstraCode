@@ -1,0 +1,6 @@
+diff --git a/src/services/coupon.ts b/src/services/coupon.ts
+--- a/src/services/coupon.ts
++++ b/src/services/coupon.ts
+@@ -51,1 +51,1 @@
+-            if (subtotalCents <= coupon.minSubtotalCents) {
++            if (subtotalCents < coupon.minSubtotalCents) {

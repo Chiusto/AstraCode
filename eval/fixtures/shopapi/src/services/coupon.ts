@@ -48,7 +48,7 @@ export function createCouponBook(coupons: readonly Coupon[] = SEED_COUPONS): Cou
             if (!isWithinWindow(now, coupon.startsAt, coupon.endsAt)) {
                 throw new ValidationError('ERR_COUPON_REJECTED', `优惠券不在有效期内：${code}`)
             }
-            if (subtotalCents < coupon.minSubtotalCents) {
+            if (subtotalCents <= coupon.minSubtotalCents) {
                 throw new ValidationError('ERR_COUPON_REJECTED', `未达到优惠券门槛：${code}`)
             }
             const raw = coupon.kind === 'fixed' ? coupon.value : roundHalfUpCents((subtotalCents * coupon.value) / 100)
