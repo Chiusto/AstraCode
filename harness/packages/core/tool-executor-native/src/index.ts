@@ -16,6 +16,7 @@ import type {
   ToolBatchInput,
   ToolBatchResult,
   ToolCallResult,
+  ToolContext,
   ToolDefinition,
   ToolExecutor,
   ToolExecutionResult,
@@ -54,9 +55,14 @@ export class NativeToolExecutor implements ToolExecutor {
   async execute(input: ToolBatchInput, tools: readonly ToolDefinition[]): Promise<ToolBatchResult> {
     const byName = new Map(tools.map((tool) => [tool.name, tool]))
     const results: ToolCallResult[] = []
-    for (const call of input.calls) {
+    for (const [index, call] of input.calls.entries()) {
       const started = Date.now()
-      const result = await this.executeOne(call, byName, input)
+      // Results are appended in model order right after this batch, so the
+      // authoritative seq of call i is baseSeq + i; spill files reuse it.
+      const spill = input.spill === undefined
+        ? undefined
+        : { dir: input.spill.dir, seq: input.spill.baseSeq + index }
+      const result = await this.executeOne(call, byName, input, spill)
       results.push({ callId: call.id, result, durationMs: Date.now() - started })
     }
     return { results }
@@ -66,6 +72,7 @@ export class NativeToolExecutor implements ToolExecutor {
     call: ToolBatchInput['calls'][number],
     byName: Map<string, ToolDefinition>,
     input: ToolBatchInput,
+    spill?: ToolContext['spill'],
   ): Promise<ToolExecutionResult> {
     if (input.signal.aborted) {
       return {
@@ -108,7 +115,7 @@ export class NativeToolExecutor implements ToolExecutor {
     }
 
     try {
-      const outcome = await tool.run(args, { cwd: input.cwd, signal: input.signal, traceId: input.traceId })
+      const outcome = await tool.run(args, { cwd: input.cwd, signal: input.signal, traceId: input.traceId, spill })
       // A tool body may report failure without structured error facts; supply them.
       if (outcome.isError && (outcome as ToolExecutionResult & { error?: ToolFailure }).error === undefined) {
         return { ...outcome, isError: true, error: failureOf(new Error(outcome.content)) }

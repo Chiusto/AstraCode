@@ -111,4 +111,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 | 2026-11-30 | `ab3aa5e0325fff07aa4965f5436e338d` | 对齐事件身份：顶层 `sessionId` / `traceId` | `session`、文档 | `harness/packages/core/session/src/types.ts`、`harness/packages/core/session/src/index.ts`、`harness/README.zh.md`、`harness/cli/README.zh.md`、`CHANGES.md` | 让单机轨迹分析按 `(sessionId, seq)` 排序、按 `traceId` 聚合，并为 OTLP 预留映射；未引入依赖 |
 | 2026-11-30 | `dfd8b725855d294f1d1d845094b37662` | 结构化事件流：run/start 四元组、tool 步骤字段、文件变更状态 | `harness` | `session/src/types.ts`、`session/src/index.ts`、`agent-loop/src/agent.ts`、`agent-loop/src/run-info.ts`、`tools/src/{contracts,index,diff}.ts`、`tool-executor-native/src/index.ts`、`harness/cli/README.zh.md`、`CHANGES.md` | 需求要求可离线归因的 trace 流；新增字段与 `traces/trace.jsonl`，仍为零依赖 |
 
-（除上表文档变更外暂无代码变更，代码仍以本仓库基准 `e9a9558`、移植基准 `39163dd3` 为准。）
+| 2026-11-30 | `ac4cca57562bc589941475b02526811d` | A1 剩余任务：Headless 运行时、硬熔断、输出落盘与 `trace.md` | `cli`、`agent-loop`、`tools`、`session` | `harness/cli/index.ts`、`harness/cli/src/{config,headless,trace-md}.ts`、`harness/packages/core/agent-loop/src/{agent,index}.ts`、`harness/packages/core/tools/src/{contracts,index}.ts`、`harness/packages/core/tool-executor-native/src/index.ts`、`harness/packages/core/session/src/{types,index}.ts`、`harness/cli/README.zh.md`、`docs/开发计划.md`、`CHANGES.md` | 评测需要零交互入口、可归因产物与硬上限；只做熔断不做重试，避免与 A3 的幂等键冲突 |
+
+A2 的 checkpoint 快照与回滚、A3 的幂等账本与策略路由均未开始；`--checkpoint-mode` 目前只解析并记录，不产生快照。

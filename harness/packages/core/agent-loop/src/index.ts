@@ -4,4 +4,4 @@
  */
 
 export { runTurn } from './agent.ts'
-export type { AgentLoopOptions, TurnHooks, TurnInput, TurnResult } from './agent.ts'
+export type { AgentLoopOptions, TurnHooks, TurnInput, TurnResult, TurnStopReason } from './agent.ts'

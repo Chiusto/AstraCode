@@ -10,6 +10,29 @@ import { fileURLToPath } from 'node:url'
 /** CLI version reported by `--version` and the banner. */
 export const VERSION = '0.1.0'
 
+/** Headless ceiling on model requests per task; the config may only lower it. */
+export const HEADLESS_MAX_STEPS = 18
+/** Headless wall-clock budget for one task, counted from the first model request. */
+export const DEFAULT_TIMEOUT_MS = 180_000
+/** Consecutive failed tool calls that trip the breaker. */
+export const DEFAULT_MAX_TOOL_FAILURES = 3
+
+/** Snapshot policy names accepted by `--checkpoint-mode`; A1 only records it. */
+export type CheckpointMode = 'none' | 'visible_test' | 'random'
+
+const CHECKPOINT_MODES: ReadonlySet<string> = new Set<CheckpointMode>(['none', 'visible_test', 'random'])
+
+/** Optional `eval.config.json` read before flags and environment variables. */
+export interface EvalConfig {
+  model?: string
+  base_url?: string
+  max_steps?: number
+  timeout_ms?: number
+  max_tool_failures?: number
+  checkpoint_mode?: string
+  auto_approve?: boolean
+}
+
 /** Absolute path of `harness/cli`. */
 export const CLI_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** Absolute path of the `AstraCode` checkout that contains `.env`. */
@@ -23,7 +46,7 @@ export interface CliConfig {
   /** Alias of the active entry in `modelsPath`; empty until resolved. */
   alias: string
   /** Where `model` came from, so the registry default is not overridden blindly. */
-  modelSource: 'flag' | 'env' | 'default'
+  modelSource: 'flag' | 'env' | 'config' | 'default'
   /** Location of the editable model/key registry. */
   modelsPath: string
   maxTokens: number
@@ -31,6 +54,20 @@ export interface CliConfig {
   /** Default working directory for tools, changeable with `/cd`. */
   cwd: string
   sessionDir: string
+  /** Explicit headless mode: no readline, structured result, exit codes. */
+  headless: boolean
+  /** Instruction file used as the single user message. */
+  taskFile?: string
+  /** Directory receiving `sessions/`, `traces/`, `result.json`, `trace.md`, `tool-output/`. */
+  logDir?: string
+  /** Where the eval config was read from, when one was supplied. */
+  configPath?: string
+  /** Wall-clock budget for one headless task. */
+  timeoutMs: number
+  /** Consecutive tool failures that trip the breaker; 0 disables it. */
+  maxToolFailures: number
+  /** Snapshot policy for A2; A1 records it without taking snapshots. */
+  checkpointMode: CheckpointMode
   /** Run mutating tools without asking. */
   autoApprove: boolean
   color: boolean
@@ -67,6 +104,18 @@ export interface CliFlags {
   color?: boolean
   /** Force the interactive UI even when stdin is not a TTY. */
   repl: boolean
+  /** Structured, zero-interaction run with `result.json` and `trace.md`. */
+  headless: boolean
+  /** Instruction file read as the single user message. */
+  taskFile?: string
+  /** Alias of `--cwd`; wins when both are present. */
+  workspace?: string
+  /** Directory receiving the run's audit artefacts. */
+  logDir?: string
+  /** `eval.config.json` with defaults below env and flags. */
+  configPath?: string
+  /** Snapshot policy recorded in the run; A2 owns the behaviour. */
+  checkpointMode?: string
   help: boolean
   version: boolean
 }
@@ -139,7 +188,28 @@ export function resolvePath(input: string, cwd: string): string {
   return isAbsolute(p) ? p : resolve(cwd, p)
 }
 
-/** Build the effective configuration, applying flags over environment values. */
+/** Read an optional eval config; a malformed file is a configuration error. */
+export function loadEvalConfig(path: string | undefined): EvalConfig {
+  if (path === undefined) return {}
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    throw new Error(`无法读取配置文件 ${path}：${error instanceof Error ? error.message : String(error)}`)
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (error) {
+    throw new Error(`配置文件不是合法 JSON：${path}（${error instanceof Error ? error.message : String(error)}）`)
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    throw new Error(`配置文件必须是 JSON 对象：${path}`)
+  }
+  return parsed as EvalConfig
+}
+
+/** Build the effective configuration: defaults ← file ← environment ← flags. */
 export function resolveConfig(flags: CliFlags): CliConfig {
   const pick = (...names: string[]): string | undefined => {
     for (const name of names) {
@@ -149,11 +219,29 @@ export function resolveConfig(flags: CliFlags): CliConfig {
     return undefined
   }
 
-  const cwd = resolvePath(flags.cwd ?? pick('ASTRA_CWD') ?? process.cwd(), process.cwd())
+  const configPath = flags.configPath === undefined ? undefined : resolvePath(flags.configPath, process.cwd())
+  const file = loadEvalConfig(configPath)
+  const headless = flags.headless
+
+  /** Environment first, then the config file, then the hard-coded default. */
+  const numeric = (envNames: readonly string[], fileValue: unknown, fallback: number, allowZero = false): number => {
+    const valid = (value: number): boolean => Number.isFinite(value) && (allowZero ? value >= 0 : value > 0)
+    for (const name of envNames) {
+      const raw = envValue(name)
+      if (raw === undefined) continue
+      const value = Number(raw)
+      if (valid(value)) return value
+    }
+    if (typeof fileValue === 'number' && valid(fileValue)) return fileValue
+    return fallback
+  }
+
+  // `--workspace` is the headless spelling of `--cwd` and wins when both appear.
+  const cwd = resolvePath(flags.workspace ?? flags.cwd ?? pick('ASTRA_CWD') ?? process.cwd(), process.cwd())
 
   const envModel = pick('ASTRA_AGENT_MODEL', 'ASTRA_MODEL')
+  const fileModel = typeof file.model === 'string' && file.model !== '' ? file.model : undefined
   const maxTokensRaw = flags.maxTokens ?? Number(pick('ASTRA_MAX_TOKENS') ?? '')
-  const maxStepsRaw = flags.maxSteps ?? Number(pick('ASTRA_MAX_STEPS') ?? '')
 
   const positive = (name: string, fallback: number): number => {
     const raw = pick(name)
@@ -165,21 +253,65 @@ export function resolveConfig(flags: CliFlags): CliConfig {
     return value > 0 && value <= 1 ? value : fallback
   }
 
+  const logDirRaw = flags.logDir ?? pick('ASTRA_LOG_DIR')
+  const logDir = logDirRaw === undefined ? undefined : resolvePath(logDirRaw, process.cwd())
+
+  // Explicit step budget from flag → env → file; absent means "use the mode default".
+  const configuredSteps = ((): number | undefined => {
+    if (flags.maxSteps !== undefined && Number.isFinite(flags.maxSteps) && flags.maxSteps > 0) return flags.maxSteps
+    const raw = pick('ASTRA_MAX_STEPS')
+    if (raw !== undefined) {
+      const value = Number(raw)
+      if (Number.isFinite(value) && value > 0) return value
+    }
+    if (typeof file.max_steps === 'number' && Number.isFinite(file.max_steps) && file.max_steps > 0) return file.max_steps
+    return undefined
+  })()
+
+  const checkpointRaw =
+    flags.checkpointMode ??
+    pick('ASTRA_CHECKPOINT_MODE') ??
+    (typeof file.checkpoint_mode === 'string' ? file.checkpoint_mode : undefined) ??
+    'none'
+  if (!CHECKPOINT_MODES.has(checkpointRaw)) {
+    throw new Error(`未知的 checkpoint 模式：${checkpointRaw}（可选 none、visible_test、random）`)
+  }
+
   return {
     apiKey: pick('DEEPSEEK_API_KEY', 'ASTRA_API_KEY') ?? '',
-    baseUrl: (pick('DEEPSEEK_BASE_URL', 'ASTRA_BASE_URL') ?? DEFAULT_BASE_URL).replace(/\/+$/, ''),
-    model: flags.model ?? envModel ?? DEFAULT_MODEL,
-    modelSource: flags.model !== undefined ? 'flag' : envModel !== undefined ? 'env' : 'default',
+    baseUrl: (pick('DEEPSEEK_BASE_URL', 'ASTRA_BASE_URL') ?? file.base_url ?? DEFAULT_BASE_URL).replace(/\/+$/, ''),
+    model: flags.model ?? envModel ?? fileModel ?? DEFAULT_MODEL,
+    modelSource:
+      flags.model !== undefined
+        ? 'flag'
+        : envModel !== undefined
+          ? 'env'
+          : fileModel !== undefined
+            ? 'config'
+            : 'default',
     alias: '',
     modelsPath: resolvePath(pick('ASTRA_MODELS_FILE') ?? join(CLI_ROOT, 'models.json'), process.cwd()),
     maxTokens: Number.isFinite(maxTokensRaw) && maxTokensRaw > 0 ? maxTokensRaw : 8192,
     temperature: pick('ASTRA_TEMPERATURE') ? Number(pick('ASTRA_TEMPERATURE')) : undefined,
     cwd,
-    sessionDir: resolvePath(pick('ASTRA_SESSION_DIR') ?? join(CLI_ROOT, 'sessions'), process.cwd()),
-    autoApprove: flags.ask ? false : (flags.yes || !process.stdin.isTTY),
+    sessionDir:
+      logDir === undefined
+        ? resolvePath(pick('ASTRA_SESSION_DIR') ?? join(CLI_ROOT, 'sessions'), process.cwd())
+        : join(logDir, 'sessions'),
+    headless,
+    taskFile: flags.taskFile === undefined ? undefined : resolvePath(flags.taskFile, cwd),
+    logDir,
+    configPath,
+    timeoutMs: numeric(['ASTRA_TIMEOUT_MS'], file.timeout_ms, DEFAULT_TIMEOUT_MS),
+    maxToolFailures: numeric(['ASTRA_MAX_TOOL_FAILURES'], file.max_tool_failures, DEFAULT_MAX_TOOL_FAILURES, true),
+    checkpointMode: checkpointRaw as CheckpointMode,
+    autoApprove: headless ? true : flags.ask ? false : (flags.yes || file.auto_approve === true || !process.stdin.isTTY),
     color: flags.color ?? (process.stdout.isTTY === true && !process.env.NO_COLOR),
     systemExtra: flags.system ?? pick('ASTRA_SYSTEM_EXTRA'),
-    maxSteps: Number.isFinite(maxStepsRaw) && maxStepsRaw > 0 ? maxStepsRaw : 24,
+    // Headless runs are capped, never raised: a config may only lower the 18-step ceiling.
+    maxSteps: headless
+      ? Math.min(configuredSteps ?? HEADLESS_MAX_STEPS, HEADLESS_MAX_STEPS)
+      : configuredSteps ?? 24,
     contextWindow: positive('ASTRA_CONTEXT_WINDOW', 131_072),
     autoCompact: pick('ASTRA_AUTO_COMPACT') !== '0',
     compactThresholdRatio: ratio('ASTRA_COMPACT_THRESHOLD', 0.8),
@@ -192,7 +324,7 @@ export function resolveConfig(flags: CliFlags): CliConfig {
 
 /** Parse argv into flags. Unknown options are rejected by the caller via help. */
 export function parseArgs(argv: readonly string[]): CliFlags {
-  const flags: CliFlags = { yes: false, ask: false, repl: false, help: false, version: false }
+  const flags: CliFlags = { yes: false, ask: false, repl: false, headless: false, help: false, version: false }
   const take = (i: number, name: string): string => {
     const value = argv[i + 1]
     if (value === undefined) throw new Error(`${name} 缺少取值`)
@@ -248,6 +380,29 @@ export function parseArgs(argv: readonly string[]): CliFlags {
       case '--repl':
         flags.repl = true
         break
+      case '--headless':
+        flags.headless = true
+        break
+      case '--task-file':
+        flags.taskFile = take(i, arg)
+        i++
+        break
+      case '--workspace':
+        flags.workspace = take(i, arg)
+        i++
+        break
+      case '--log-dir':
+        flags.logDir = take(i, arg)
+        i++
+        break
+      case '--config':
+        flags.configPath = take(i, arg)
+        i++
+        break
+      case '--checkpoint-mode':
+        flags.checkpointMode = take(i, arg)
+        i++
+        break
       case '-h':
       case '--help':
         flags.help = true
@@ -261,6 +416,11 @@ export function parseArgs(argv: readonly string[]): CliFlags {
         // A bare argument is treated as the one-shot prompt.
         flags.prompt = flags.prompt === undefined ? arg : `${flags.prompt} ${arg}`
     }
+  }
+  // Zero-interaction and per-tool confirmation cannot both hold.
+  if (flags.headless && flags.ask) throw new Error('--headless 与 --ask 不能同时使用')
+  if (flags.checkpointMode !== undefined && !CHECKPOINT_MODES.has(flags.checkpointMode)) {
+    throw new Error(`未知的 checkpoint 模式：${flags.checkpointMode}（可选 none、visible_test、random）`)
   }
   return flags
 }

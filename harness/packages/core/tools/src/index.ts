@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { dirname, join, resolve } from 'node:path'
 import type { ToolSchema } from '../../../llm/llm/src/index.ts'
 import { TextRetainer } from '../../../util/output-retention/src/index.ts'
-import type { ToolContext, ToolDefinition, ToolModelInput, ToolResult } from './contracts.ts'
+import type { ToolContext, ToolDefinition, ToolResult } from './contracts.ts'
 import { fileState, unifiedDiff } from './diff.ts'
 import { TERMINAL_OUTPUT_BYTES, retainText } from './presentation.ts'
 
@@ -22,6 +22,7 @@ export {
 } from './contracts.ts'
 export type {
   ApprovalErrorCode,
+  SpillTarget,
   ToolBatchInput,
   ToolBatchResult,
   ToolCallResult,
@@ -39,6 +40,61 @@ export type {
 export { TERMINAL_OUTPUT_BYTES, retainText } from './presentation.ts'
 
 const MAX_FILE_BYTES = 2_000_000
+
+/** Bytes one spill file may hold; beyond it the tail is dropped and flagged. */
+const MAX_SPILL_BYTES = 8 * 1024 * 1024
+
+/** Collects a full stream for one call, then writes it in a single synchronous step. */
+class SpillBuffer {
+  readonly path: string
+  private readonly chunks: string[] = []
+  private held = 0
+  private dropped = 0
+
+  constructor(path: string) {
+    this.path = path
+  }
+
+  push(chunk: string): void {
+    const size = Buffer.byteLength(chunk, 'utf8')
+    if (this.held >= MAX_SPILL_BYTES) {
+      this.dropped += size
+      return
+    }
+    this.chunks.push(chunk)
+    this.held += size
+  }
+
+  finish(): { path: string; bytes: number; truncated: boolean } {
+    writeFileSync(this.path, this.chunks.join(''), 'utf8')
+    return { path: this.path, bytes: this.held, truncated: this.dropped > 0 }
+  }
+}
+
+/** Open a spill file for one stream; undefined when disabled or unwritable. */
+function openSpill(
+  target: ToolContext['spill'],
+  tool: string,
+  stream: 'stdout' | 'stderr',
+): SpillBuffer | undefined {
+  if (target === undefined) return undefined
+  try {
+    mkdirSync(target.dir, { recursive: true })
+    return new SpillBuffer(join(target.dir, `${target.seq}-${tool}-${stream}.txt`))
+  } catch {
+    return undefined
+  }
+}
+
+/** Write a collected stream; a failed write must not fail the tool call. */
+function closeSpill(buffer: SpillBuffer | undefined): { path: string; bytes: number; truncated: boolean } | undefined {
+  if (buffer === undefined) return undefined
+  try {
+    return buffer.finish()
+  } catch {
+    return undefined
+  }
+}
 
 let shellCache: string | boolean | undefined
 
@@ -125,6 +181,9 @@ async function runTerminal(args: Record<string, unknown>, ctx: ToolContext): Pro
   // chatty command cannot grow memory without limit.
   const out = new TextRetainer({ kind: 'headTail', headBytes: 32_768, tailBytes: 8_192 })
   const err = new TextRetainer({ kind: 'headTail', headBytes: 32_768, tailBytes: 8_192 })
+  // The retainer feeds the model; the spill keeps the whole stream for audit.
+  const spillOut = openSpill(ctx.spill, 'run_terminal', 'stdout')
+  const spillErr = openSpill(ctx.spill, 'run_terminal', 'stderr')
   let exitCode: number | null = null
   let spawnError: string | undefined
   let timedOut = false
@@ -144,8 +203,14 @@ async function runTerminal(args: Record<string, unknown>, ctx: ToolContext): Pro
 
   child.stdout?.setEncoding('utf8')
   child.stderr?.setEncoding('utf8')
-  child.stdout?.on('data', (chunk: string) => out.push(chunk))
-  child.stderr?.on('data', (chunk: string) => err.push(chunk))
+  child.stdout?.on('data', (chunk: string) => {
+    out.push(chunk)
+    spillOut?.push(chunk)
+  })
+  child.stderr?.on('data', (chunk: string) => {
+    err.push(chunk)
+    spillErr?.push(chunk)
+  })
 
   const kill = (): void => {
     if (child.exitCode !== null || child.signalCode !== null) return
@@ -193,10 +258,21 @@ async function runTerminal(args: Record<string, unknown>, ctx: ToolContext): Pro
 
   const firstLine = (stdout.text.trim().split(/\r?\n/)[0] ?? '').slice(0, 60)
   const label = `exit ${exitCode ?? 'null'}${timedOut ? ' · 超时' : ''}`
+  const spilledOut = closeSpill(spillOut)
+  const spilledErr = closeSpill(spillErr)
+  const spill = spilledOut === undefined && spilledErr === undefined
+    ? undefined
+    : {
+        ...spilledOut === undefined ? {} : { stdout: spilledOut.path },
+        ...spilledErr === undefined ? {} : { stderr: spilledErr.path },
+        bytes: (spilledOut?.bytes ?? 0) + (spilledErr?.bytes ?? 0),
+        ...spilledOut?.truncated === true || spilledErr?.truncated === true ? { truncated: true } : {},
+      }
   return {
     isError: exitCode !== 0 || timedOut,
     content: parts.join('\n'),
     summary: firstLine === '' ? label : `${label} · ${firstLine}`,
+    ...spill === undefined ? {} : { spill },
   }
 }
 

@@ -32,6 +32,16 @@ export interface ToolResult {
   diff?: { before: string; after: string }
   /** Set by file-mutating tools so the trace can record both states. */
   fileChange?: FileChange
+  /** Set when the full, pre-truncation output was written to disk. */
+  spill?: { stdout?: string; stderr?: string; bytes: number; truncated?: boolean }
+}
+
+/** Where one call may keep the full text it is about to truncate. */
+export interface SpillTarget {
+  /** Directory of the run's tool-output folder. */
+  dir: string
+  /** Seq of the `tool/result` event this call will produce; names the file. */
+  seq: number
 }
 
 /** What a tool body needs from its caller. */
@@ -41,6 +51,8 @@ export interface ToolContext {
   signal: AbortSignal
   /** Trace id of the task this call belongs to. */
   traceId?: string
+  /** Set when the caller wants unbounded output preserved on disk. */
+  spill?: SpillTarget
 }
 
 /** A tool the model can call. */
@@ -108,6 +120,12 @@ export interface ToolBatchInput {
   readonly cwd: string
   /** Trace id of the task this batch belongs to. */
   readonly traceId?: string
+  /** When set, each call may spill full output into `dir`. */
+  readonly spill?: {
+    readonly dir: string
+    /** Seq the first `tool/result` of this batch will receive; call i gets `baseSeq + i`. */
+    readonly baseSeq: number
+  }
 }
 
 /** One settled result correlated with its original model call. */

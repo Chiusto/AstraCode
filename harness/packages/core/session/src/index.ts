@@ -5,7 +5,7 @@
  */
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Message, TokenUsage } from '../../../llm/llm/src/index.ts'
 import { interruptedTurnClosers } from './repair.ts'
 import { SessionSurface } from './surface.ts'
@@ -217,7 +217,10 @@ function stamp(date = new Date()): string {
 }
 
 /** Start a new session file. */
-export function createSession(dir: string, options: { alias: string; cwd: string }): Session {
+export function createSession(
+  dir: string,
+  options: { alias: string; cwd: string; tracePath?: string },
+): Session {
   mkdirSync(dir, { recursive: true })
   let id = `${stamp()}-${Math.random().toString(36).slice(2, 6)}`
   let path = join(dir, `${id}.jsonl`)
@@ -225,14 +228,14 @@ export function createSession(dir: string, options: { alias: string; cwd: string
     id = `${stamp()}-${Math.random().toString(36).slice(2, 6)}`
     path = join(dir, `${id}.jsonl`)
   }
-  mkdirSync(dir, { recursive: true })
-  mkdirSync(join(dir, 'traces'), { recursive: true })
+  const tracePath = options.tracePath ?? join(dir, 'traces', 'trace.jsonl')
+  mkdirSync(dirname(tracePath), { recursive: true })
   const session = new Session({
     id,
     path,
     alias: options.alias,
     cwd: options.cwd,
-    tracePath: join(dir, 'traces', 'trace.jsonl'),
+    tracePath,
   })
   session.append('cwd', { cwd: options.cwd })
   return session
@@ -315,19 +318,25 @@ export function listSessions(dir: string): SessionSummary[] {
  * is returned. Returns undefined when the id is unknown or the file is not an
  * event log.
  */
-export function resumeSession(dir: string, idOrPrefix: string, fallbackCwd: string): Session | undefined {
+export function resumeSession(
+  dir: string,
+  idOrPrefix: string,
+  fallbackCwd: string,
+  tracePath?: string,
+): Session | undefined {
   const matches = listSessions(dir).filter((item) => item.id === idOrPrefix || item.id.startsWith(idOrPrefix))
   const summary = matches.length === 1 ? matches[0] : undefined
   if (summary === undefined || summary.legacy === true) return undefined
   const events = readEvents(summary.path, summary.id)
   if (events.length === 0) return undefined
-  mkdirSync(join(dir, 'traces'), { recursive: true })
+  const mirror = tracePath ?? join(dir, 'traces', 'trace.jsonl')
+  mkdirSync(dirname(mirror), { recursive: true })
   const session = new Session({
     id: summary.id,
     path: summary.path,
     alias: summary.alias,
     cwd: summary.cwd === '' ? fallbackCwd : summary.cwd,
-    tracePath: join(dir, 'traces', 'trace.jsonl'),
+    tracePath: mirror,
   })
   for (const event of events) session.replay(event)
   for (const closer of interruptedTurnClosers(session.events())) {

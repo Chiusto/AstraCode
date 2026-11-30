@@ -39,6 +39,7 @@ cd harness/cli
 node index.ts                 # 交互式对话
 node index.ts -p "解释这个仓库的结构"   # 单次问答，回答写到 stdout
 node index.ts --session <id>  # 恢复历史会话
+node index.ts --headless --task-file task.md --log-dir run-1   # 无交互运行，产物落盘
 ```
 
 API Key 从 `AstraCode/.env` 的 `DEEPSEEK_API_KEY` 读取（也接受同名环境变量），无需额外配置。
@@ -174,8 +175,72 @@ API Key 从 `AstraCode/.env` 的 `DEEPSEEK_API_KEY` 读取（也接受同名环�
 | `--ask` | — | 强制每次写操作都确认 |
 | `--no-color` | 自动检测 | 关闭颜色 |
 | `--repl` | — | 强制交互界面（stdin 不是终端时便于测试） |
+| `--headless` | — | 结构化无交互运行：产出 `result.json` / `trace.md`，按退出码返回 |
+| `--task-file <file>` | — | 从文件读取任务说明，作为唯一用户消息 |
+| `--workspace <dir>` | 同 `-C` | 工作目录别名；与 `-C` 同时出现时以它为准 |
+| `--log-dir <dir>` | `cli/runs/<时间戳-随机>` | 本次运行的产物目录 |
+| `--config <file>` | — | `eval.config.json`，优先级低于环境变量与命令行 |
+| `--checkpoint-mode <mode>` | `none` | `none` / `visible_test` / `random`；A1 只记录，行为留给 A2 |
 
-环境变量：`DEEPSEEK_API_KEY`（可被 `env:` 引用）、`DEEPSEEK_BASE_URL`、`ASTRA_AGENT_MODEL`、`ASTRA_MAX_TOKENS`、`ASTRA_MAX_STEPS`、`ASTRA_TEMPERATURE`、`ASTRA_SESSION_DIR`、`ASTRA_SYSTEM_EXTRA`、`ASTRA_MODELS_FILE`（默认 `cli/models.json`）、`ASTRA_CONTEXT_WINDOW`（默认 131072）、`ASTRA_AUTO_COMPACT`（`0` 关闭自动压缩）、`ASTRA_COMPACT_THRESHOLD`（默认 0.8）、`ASTRA_COMPACT_RETAIN`（默认 0.16）、`ASTRA_COMPACT_HEADROOM`（默认 65536）、`ASTRA_COMPACT_MAX_TOKENS`（摘要请求上限）、`ASTRA_TIME_CONTEXT`（`0` 关闭每步时间提示）。
+环境变量：`DEEPSEEK_API_KEY`（可被 `env:` 引用）、`DEEPSEEK_BASE_URL`、`ASTRA_AGENT_MODEL`、`ASTRA_MAX_TOKENS`、`ASTRA_MAX_STEPS`、`ASTRA_TEMPERATURE`、`ASTRA_SESSION_DIR`、`ASTRA_SYSTEM_EXTRA`、`ASTRA_MODELS_FILE`（默认 `cli/models.json`）、`ASTRA_LOG_DIR`、`ASTRA_TIMEOUT_MS`（默认 180000）、`ASTRA_MAX_TOOL_FAILURES`（默认 3）、`ASTRA_CHECKPOINT_MODE`（默认 `none`）、`ASTRA_CONTEXT_WINDOW`（默认 131072）、`ASTRA_AUTO_COMPACT`（`0` 关闭自动压缩）、`ASTRA_COMPACT_THRESHOLD`（默认 0.8）、`ASTRA_COMPACT_RETAIN`（默认 0.16）、`ASTRA_COMPACT_HEADROOM`（默认 65536）、`ASTRA_COMPACT_MAX_TOKENS`（摘要请求上限）、`ASTRA_TIME_CONTEXT`（`0` 关闭每步时间提示）。
+
+## Headless 运行
+
+`--headless`（或任意一个结构化选项：`--task-file`、`--log-dir`、`--config`）进入无交互模式：不创建 readline，不做任何确认，回答写 stdout，进度与工具事件写 stderr，审计文件写 `--log-dir`。
+
+```bash
+node harness/cli/index.ts --headless \
+  --task-file tasks/T01.md \
+  --workspace /path/to/sandbox \
+  --log-dir results/T01/run-1 \
+  --config eval.config.json \
+  --checkpoint-mode none
+```
+
+产物平铺在 `--log-dir` 下，CLI 内部不再套一层 `run_id/`，外层编排器可以用固定路径读取 `result.json`：
+
+```text
+results/T01/run-1/
+├── sessions/<会话 id>.jsonl     # 权威事件日志
+├── traces/trace.jsonl           # 跨会话镜像
+├── trace.md                     # 5 分钟排障视图
+├── result.json                  # 机器可读结论
+└── tool-output/<seq>-<工具>-stdout.txt / -stderr.txt
+```
+
+`result.json` 字段：`schema_version`、`task_file`、`workspace`、`session_id`、`trace_id`、`model`、`harness_git_commit`、`checkpoint_mode`、`status`、`reason`、`exit_code`、`duration_ms`、`steps`、`usage`、`files_changed`、`limits`、`error`。
+
+上限与退出码：
+
+| 上限 | 默认 | 说明 |
+|---|---|---|
+| `max_steps` | 18 | 只可调低；`--max-steps 30` 会被钳到 18 |
+| `timeout_ms` | 180000 | 从本轮第一次模型请求开始计时，不含启动与读配置 |
+| `max_tool_failures` | 3 | 连续失败的 `tool/result` 达到阈值即熔断；任意一次成功清零，计数不分工具 |
+
+| 退出码 | 含义 |
+|---|---|
+| 0 | 运行到结论（任务未解也算；`max-tokens` 同此） |
+| 1 | harness 自身或模型调用失败 |
+| 2 | 参数或配置错误（含 `--headless` 与 `--ask` 同用、非法的 `--checkpoint-mode`） |
+| 3 | 触发上限：步数耗尽、总超时、连续工具失败 |
+
+熔断只终止本轮，不做自动重放或自动重试：幂等键与重试路由属于 A3，提前做会与其冲突。`result.json` 与 `trace.md` 在 `finally` 中同步写入，写完才返回退出码，异常与熔断同样落盘。
+
+`eval.config.json` 示例：
+
+```json
+{
+  "model": "deepseek-chat",
+  "max_steps": 18,
+  "timeout_ms": 180000,
+  "max_tool_failures": 3,
+  "checkpoint_mode": "none",
+  "auto_approve": true
+}
+```
+
+优先级：默认值 ← `eval.config.json` ← 环境变量 ← 命令行。
 
 ## 压缩与重试
 
@@ -194,14 +259,18 @@ API Key 从 `AstraCode/.env` 的 `DEEPSEEK_API_KEY` 读取（也接受同名环�
 
 同一目录下的 `traces/trace.jsonl` 是跨会话的事件镜像，每行与会话日志一致，靠 `sessionId` 区分；单机轨迹分析直接读它即可，不必逐个会话文件扫。
 
+`run_terminal` 的输出在进入历史前做头 32KB + 尾 8KB 截断；headless 模式下完整 stdout/stderr 另写到 `<log-dir>/tool-output/<seq>-run_terminal-<stream>.txt`，文件名里的 `seq` 就是对应 `tool/result` 事件在 `trace.jsonl` 中的 `seq`（不另起计数器），`tool/result.spill` 记录路径、字节数与是否因超过 8 MiB 丢尾。`read_file` 不复制大文件，只记录原始路径与 `offset` / `limit`，原文仍在工作区。
+
 ## 目录
 
 ```text
 cli/
-├── index.ts          # 入口：参数解析 + 组合根 + 单次模式
+├── index.ts          # 入口：参数解析 + 组合根 + 单次/Headless 分派
 ├── package.json
 └── src/
-    ├── config.ts     # .env 解析、选项、默认值
+    ├── config.ts     # .env 解析、选项、eval 配置、默认值
+    ├── headless.ts   # 无交互运行：退出码、result.json、超时与熔断
+    ├── trace-md.ts   # trace.md：时间线 / 文件变更 / 错误
     ├── models.ts     # models.json：别名、地址、密钥引用
     ├── prompt.ts     # 系统提示词段落
     ├── render.ts     # 颜色、工具块、用量行

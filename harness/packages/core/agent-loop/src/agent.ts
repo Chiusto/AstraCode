@@ -59,9 +59,18 @@ export interface AgentLoopOptions {
   compaction?: CompactionEngine
   /** Durable time reading before each eligible step; `false` disables it. */
   timeContext?: TimeContextConfig | false
+  /** Stop the turn after this many consecutive failed tool results; 0 or absent disables it. */
+  maxToolFailures?: number
+  /** Directory that receives the full, pre-truncation output of every tool call. */
+  spillDir?: string
+  /** Snapshot policy name recorded in `run/start`; behaviour belongs to A2. */
+  checkpointMode?: string
   /** Overrides the retry-policy execution for a failed request. */
   retry?: (request: RetryRequest) => Promise<RetryDecision | undefined>
 }
+
+/** Why a turn stopped. Ceilings are `max-steps` and `blocked`, not crashes. */
+export type TurnStopReason = 'completed' | 'max-steps' | 'blocked' | 'max-tokens' | 'aborted' | 'error'
 
 export interface TurnResult {
   ok: boolean
@@ -71,6 +80,8 @@ export interface TurnResult {
   usage: TokenUsage
   /** Trace id recorded in this turn's `turn/start`; quote it in bug reports. */
   traceId: string
+  /** Machine-readable stop reason, used by headless exit codes. */
+  reason: TurnStopReason
 }
 
 /** Internal signal that the caller cancelled the turn. */
@@ -78,7 +89,7 @@ class TurnAbortedError extends Error {
   override readonly name = 'TurnAbortedError'
 }
 
-type StepEnd = 'completed' | 'max-tokens'
+type StepEnd = 'completed' | 'max-tokens' | 'blocked'
 
 const RETRYABLE_TOOL_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'OVERLOADED'])
 
@@ -120,6 +131,7 @@ export async function runTurn(
     promptHash: sha256(systemPrompt),
     toolsetHash: hashToolset(options.tools),
     harnessGitCommit: harnessGitCommit(),
+    ...options.checkpointMode === undefined ? {} : { checkpointMode: options.checkpointMode },
   }
   const maxTokens = agent.options.maxTokens ?? options.maxTokens ?? llm.defaultMaxTokens
   const temperature = agent.options.temperature ?? options.temperature
@@ -127,7 +139,10 @@ export async function runTurn(
   const retry = options.retry ?? retryRequest
   let steps = 0
   let turnEnd: TurnEndReason = { kind: 'completed' }
+  let reason: TurnStopReason = 'completed'
   let pendingError: unknown = undefined
+  /** Failed tool results since the last success, across steps and tools. */
+  let consecutiveToolFailures = 0
 
   const addUsage = (reported?: TokenUsage): void => {
     if (reported === undefined) return
@@ -257,7 +272,15 @@ export async function runTurn(
         hooks.onToolCall?.(call)
       }
       const batch = await options.executor.execute(
-        { calls: response.toolCalls, signal, cwd: session.cwd, traceId },
+        {
+          calls: response.toolCalls,
+          signal,
+          cwd: session.cwd,
+          traceId,
+          ...options.spillDir === undefined
+            ? {}
+            : { spill: { dir: options.spillDir, baseSeq: session.seq } },
+        },
         options.tools,
       )
       batch.results.forEach(({ callId, result, durationMs }, index) => {
@@ -275,9 +298,19 @@ export async function runTurn(
           },
           ...result.isError ? { error: structuredToolError(result) } : {},
           ...result.fileChange === undefined ? {} : result.fileChange,
+          ...result.spill === undefined ? {} : { spill: result.spill },
         }, { surfaceOp: 'append' })
         if (call !== undefined) hooks.onToolResult?.(call, result)
+        // One success anywhere clears the streak: alternating failures across
+        // different tools is still a dead end, so the counter is tool-agnostic.
+        if (result.isError) consecutiveToolFailures += 1
+        else consecutiveToolFailures = 0
       })
+      const failureLimit = options.maxToolFailures ?? 0
+      if (failureLimit > 0 && consecutiveToolFailures >= failureLimit) {
+        hooks.onNotice?.(`连续 ${consecutiveToolFailures} 次工具调用失败，触发熔断。`)
+        return 'blocked'
+      }
       return null
     }
   }
@@ -327,14 +360,25 @@ export async function runTurn(
       if (ended !== null) break
     }
     if (ended === null) {
+      reason = 'max-steps'
       turnEnd = { kind: 'completed' }
       hooks.onNotice?.(`已达到单轮最大步数 ${options.maxSteps}，停止继续调用工具。`)
+    } else if (ended === 'blocked') {
+      reason = 'blocked'
+      turnEnd = { kind: 'blocked' }
+    } else if (ended === 'max-tokens') {
+      reason = 'max-tokens'
+      turnEnd = { kind: 'max-tokens' }
     } else {
-      turnEnd = ended === 'max-tokens' ? { kind: 'max-tokens' } : { kind: 'completed' }
+      reason = 'completed'
+      turnEnd = { kind: 'completed' }
     }
   } catch (error) {
-    if (error instanceof TurnAbortedError || signal.aborted) turnEnd = { kind: 'aborted' }
-    else {
+    if (error instanceof TurnAbortedError || signal.aborted) {
+      reason = 'aborted'
+      turnEnd = { kind: 'aborted' }
+    } else {
+      reason = 'error'
       turnEnd = { kind: 'error' }
       pendingError = error
     }
@@ -344,11 +388,12 @@ export async function runTurn(
 
   if (pendingError !== undefined) throw pendingError
   return {
-    ok: turnEnd.kind !== 'aborted',
+    ok: turnEnd.kind !== 'aborted' && turnEnd.kind !== 'blocked',
     aborted: turnEnd.kind === 'aborted',
     steps,
     seconds: (Date.now() - started) / 1000,
     usage,
     traceId,
+    reason,
   }
 }

@@ -53,6 +53,8 @@ export interface SessionEventMap {
     promptHash: string
     toolsetHash: string
     harnessGitCommit: string
+    /** Snapshot policy requested for this run; A1 records it without acting. */
+    checkpointMode?: string
   }
   'turn/start': { turn: number; traceId: string }
   'turn/end': { turn: number; reason: TurnEndReason }
@@ -95,6 +97,8 @@ export interface SessionEventMap {
     stateBefore?: FileState | null
     stateAfter?: FileState | null
     unifiedDiff?: string
+    /** Full output spilled to disk; absolute paths next to the run's trace. */
+    spill?: { stdout?: string; stderr?: string; bytes: number; truncated?: boolean }
   }
   'request/header': RequestHeader
   'model/selection': { provider: string; model: string; alias: string }

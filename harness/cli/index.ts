@@ -9,6 +9,8 @@
  * @module @astra/cli
  */
 
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createAgent, runExclusive } from '../packages/core/agent/src/index.ts'
 import { runTurn } from '../packages/core/agent-loop/src/index.ts'
 import { createSession, listSessions, resumeSession } from '../packages/core/session/src/index.ts'
@@ -21,8 +23,9 @@ import { DeepSeekAdapter } from '../packages/llm/llm-deepseek/src/index.ts'
 import { TokenMeter } from '../packages/llm/token-meter/src/index.ts'
 import { BasicCompactionEngine } from '../packages/compaction/compaction-basic/src/index.ts'
 import { ToolResultPruner } from '../packages/compaction/compaction-tool-result-pruner/src/index.ts'
-import { REPO_ROOT, VERSION, parseArgs, resolveConfig } from './src/config.ts'
-import type { CliConfig } from './src/config.ts'
+import { CLI_ROOT, REPO_ROOT, VERSION, parseArgs, resolveConfig } from './src/config.ts'
+import type { CliConfig, CliFlags } from './src/config.ts'
+import { EXIT_USAGE, runHeadless } from './src/headless.ts'
 import { ModelStore, applyModel } from './src/models.ts'
 import { createSystemPrompt } from './src/prompt.ts'
 import { createTheme, printError } from './src/render.ts'
@@ -48,14 +51,31 @@ const HELP = `Astra CLI — 终端里的对话式编程助手
       --ask              每次写操作都询问（交互模式默认如此）
       --no-color         关闭颜色
       --repl             强制进入交互界面（即使 stdin 不是终端）
+      --headless         结构化无交互运行：回答写 stdout，审计写 --log-dir
+      --task-file <f>    从文件读取任务说明，作为唯一用户消息
+      --workspace <dir>  工作目录（--cwd 的别名，同时出现以它为准）
+      --log-dir <dir>    产物目录：sessions/ traces/ trace.md result.json tool-output/
+      --config <file>    eval.config.json：模型、步数、超时、熔断阈值
+      --checkpoint-mode <none|visible_test|random>
+                         快照策略；A1 只记录，行为由 A2 实现
   -h, --help             显示帮助
   -v, --version          显示版本
+
+退出码
+  0  运行到结论（任务未解也算）
+  1  harness 自身或模型调用失败
+  2  参数或配置错误
+  3  触发上限（步数 / 总超时 / 连续工具失败）
 
 环境变量
   DEEPSEEK_API_KEY          必填；也可写在 AstraCode/.env
   DEEPSEEK_BASE_URL         默认 https://api.deepseek.com
   ASTRA_AGENT_MODEL         默认 deepseek-chat
   ASTRA_SESSION_DIR         默认 harness/cli/sessions
+  ASTRA_LOG_DIR             --log-dir 的默认值
+  ASTRA_TIMEOUT_MS          单题总超时，默认 180000
+  ASTRA_MAX_TOOL_FAILURES   连续工具失败熔断阈值，默认 3
+  ASTRA_CHECKPOINT_MODE     默认 none
   ASTRA_CONTEXT_WINDOW      模型上下文容量，默认 131072
   ASTRA_AUTO_COMPACT        设为 0 关闭自动压缩
   ASTRA_TIME_CONTEXT        设为 0 关闭每步的时间提示
@@ -171,7 +191,7 @@ async function runOnce(state: AppState, input: string): Promise<number> {
 }
 
 async function main(): Promise<void> {
-  let flags
+  let flags: CliFlags
   try {
     flags = parseArgs(process.argv.slice(2))
   } catch (error) {
@@ -188,23 +208,50 @@ async function main(): Promise<void> {
     return
   }
 
-  const config = resolveConfig(flags)
+  // Any explicit structured flag selects the audit-producing runner, even
+  // without `--headless`, because the caller clearly wants files to read.
+  const structured =
+    flags.headless ||
+    flags.taskFile !== undefined ||
+    flags.logDir !== undefined ||
+    flags.configPath !== undefined
+
+  let config: CliConfig
+  try {
+    config = resolveConfig(flags)
+  } catch (error) {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+    process.exitCode = EXIT_USAGE
+    return
+  }
+
+  if (structured && config.logDir === undefined) {
+    // A structured run always owns one directory, so every artefact of a run
+    // sits together; `runs/` is ignored by git.
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+$/, '').replace('T', '-')
+    config.logDir = join(CLI_ROOT, 'runs', `${stamp}-${Math.random().toString(36).slice(2, 6)}`)
+    config.sessionDir = join(config.logDir, 'sessions')
+  }
+
   const store = ModelStore.load(config.modelsPath, { baseUrl: config.baseUrl, model: config.model })
   if (store.loadWarning) process.stderr.write(`${store.loadWarning}\n`)
 
   const tools = createTools()
+  // A headless run mirrors the event log next to result.json, not under sessions/.
+  const traceMirror = config.logDir === undefined ? undefined : join(config.logDir, 'traces', 'trace.jsonl')
 
   let session: Session | undefined
   let target: string | undefined
   if (flags.session) {
-    const resumed = resumeSession(config.sessionDir, flags.session, config.cwd)
+    const resumed = resumeSession(config.sessionDir, flags.session, config.cwd, traceMirror)
     if (!resumed) {
       process.stderr.write(`找不到会话 ${flags.session}。\n`)
       const recent = listSessions(config.sessionDir).slice(0, 5)
       if (recent.length > 0) {
         process.stderr.write(`最近的会话：\n${recent.map((item) => `  ${item.id}`).join('\n')}\n`)
       }
-      process.exit(1)
+      process.exitCode = EXIT_USAGE
+      return
     }
     session = resumed
     config.cwd = resumed.cwd
@@ -216,7 +263,11 @@ async function main(): Promise<void> {
 
   applyModel(config, store, target)
 
-  const initialSession = session ?? createSession(config.sessionDir, { alias: config.alias, cwd: config.cwd })
+  const initialSession = session ?? createSession(config.sessionDir, {
+    alias: config.alias,
+    cwd: config.cwd,
+    ...traceMirror === undefined ? {} : { tracePath: traceMirror },
+  })
   const state: AppState = {
     config,
     store,
@@ -231,16 +282,37 @@ async function main(): Promise<void> {
     initialSession.selectModel(config.alias, state.createLlm().provider, config.model)
   }
 
-  const headless = !flags.repl && (flags.prompt !== undefined || process.stdin.isTTY !== true)
+  const headless = !flags.repl && (structured || flags.prompt !== undefined || process.stdin.isTTY !== true)
   if (headless) {
     if (config.apiKey === '') {
       process.stderr.write(missingKeyMessage(config))
-      process.exit(1)
+      process.exitCode = EXIT_USAGE
+      return
     }
-    const input = flags.prompt ?? (await readStdin())
+    let input: string
+    if (config.taskFile !== undefined) {
+      try {
+        input = readFileSync(config.taskFile, 'utf8').trim()
+      } catch (error) {
+        process.stderr.write(`无法读取任务文件 ${config.taskFile}：${error instanceof Error ? error.message : String(error)}\n`)
+        process.exitCode = EXIT_USAGE
+        return
+      }
+    } else {
+      input = flags.prompt ?? (await readStdin())
+    }
     if (input.trim() === '') {
-      process.stderr.write('没有输入内容。用法：node harness/cli/index.ts -p "你的问题"\n')
-      process.exit(2)
+      process.stderr.write('没有输入内容。用法：node harness/cli/index.ts -p "你的问题" 或 --task-file <文件>\n')
+      process.exitCode = EXIT_USAGE
+      return
+    }
+    if (structured) {
+      process.exitCode = await runHeadless(state, {
+        instruction: input,
+        logDir: config.logDir ?? join(CLI_ROOT, 'runs', initialSession.id),
+        ...config.taskFile === undefined ? {} : { taskFile: config.taskFile },
+      })
+      return
     }
     process.exitCode = await runOnce(state, input)
     return
