@@ -57,16 +57,7 @@ export interface RunView {
     collapse: string | null
 }
 
-function readRuns(jobDir: string): RunRecord[] {
-    const summaryPath = join(jobDir, 'summary.json')
-    if (existsSync(summaryPath)) {
-        try {
-            const summary = JSON.parse(readFileSync(summaryPath, 'utf8')) as { runs?: RunRecord[] }
-            if (Array.isArray(summary.runs)) return summary.runs
-        } catch {
-            // Fall back to the per-run cache files below.
-        }
-    }
+function readCachedRecords(jobDir: string): RunRecord[] {
     const runsDir = join(jobDir, 'runs')
     if (!existsSync(runsDir)) return []
     const records: RunRecord[] = []
@@ -76,10 +67,37 @@ function readRuns(jobDir: string): RunRecord[] {
             const parsed = JSON.parse(readFileSync(join(runsDir, name), 'utf8')) as { record?: RunRecord }
             if (parsed.record !== undefined) records.push(parsed.record)
         } catch {
-            // A corrupt cache entry is skipped; summary.json, when present, wins anyway.
+            // A corrupt cache entry is skipped.
         }
     }
     return records
+}
+
+/**
+ * Union of `summary.json` and the per-run cache files. A job directory reused
+ * across several runner invocations keeps only the last invocation's summary, so
+ * trusting it alone silently drops earlier tasks.
+ */
+function readRuns(jobDir: string): RunRecord[] {
+    const cached = readCachedRecords(jobDir)
+    const summaryPath = join(jobDir, 'summary.json')
+    if (!existsSync(summaryPath)) return cached
+    try {
+        const summary = JSON.parse(readFileSync(summaryPath, 'utf8')) as { runs?: RunRecord[] }
+        if (!Array.isArray(summary.runs)) return cached
+        const runs = [...summary.runs]
+        const seen = new Set(runs.map((record) => `${record.taskId}__r${record.runIdx}`))
+        for (const record of cached) {
+            const key = `${record.taskId}__r${record.runIdx}`
+            if (!seen.has(key)) {
+                seen.add(key)
+                runs.push(record)
+            }
+        }
+        return runs
+    } catch {
+        return cached
+    }
 }
 
 function readCheckpointMeta(jobDir: string, record: RunRecord): CheckpointMeta {
