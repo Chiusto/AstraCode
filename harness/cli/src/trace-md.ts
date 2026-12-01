@@ -137,7 +137,11 @@ export function renderTraceMarkdown(
   }
 
   const changes = scoped.filter(
-    (event) => event.type === 'tool/result' && (event.data.stateBefore !== undefined || event.data.stateAfter !== undefined),
+    (event) =>
+      event.type === 'tool/result' &&
+      (event.data.stateBefore !== undefined ||
+        event.data.stateAfter !== undefined ||
+        event.data.fileChanges !== undefined),
   )
   if (changes.length > 0) {
     lines.push('## 文件变更', '')
@@ -145,6 +149,15 @@ export function renderTraceMarkdown(
     lines.push('| --- | --- | --- | --- |')
     for (const event of changes) {
       if (event.type !== 'tool/result') continue
+      if (event.data.fileChanges !== undefined) {
+        for (const change of event.data.fileChanges) {
+          const path = change.stateAfter?.path ?? change.stateBefore?.path ?? '—'
+          lines.push(
+            `| ${cell(path)} | ${shortHash(change.stateBefore?.sha256)} | ${shortHash(change.stateAfter?.sha256)} | ${diffStat(change.unifiedDiff)} |`,
+          )
+        }
+        continue
+      }
       const path = event.data.stateAfter?.path ?? event.data.stateBefore?.path ?? '—'
       lines.push(
         `| ${cell(path)} | ${shortHash(event.data.stateBefore?.sha256)} | ${shortHash(event.data.stateAfter?.sha256)} | ${diffStat(event.data.unifiedDiff)} |`,

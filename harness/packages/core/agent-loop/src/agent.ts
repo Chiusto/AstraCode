@@ -374,6 +374,7 @@ export async function runTurn(
           },
           ...result.isError ? { error: structuredToolError(result, call?.name) } : {},
           ...result.fileChange === undefined ? {} : result.fileChange,
+          ...result.fileChanges === undefined ? {} : { fileChanges: result.fileChanges },
           ...result.spill === undefined ? {} : { spill: result.spill },
           ...result.replayed === true ? { replayed: true } : {},
         }, { surfaceOp: 'append' })

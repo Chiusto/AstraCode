@@ -32,6 +32,8 @@ export interface ToolResult {
   diff?: { before: string; after: string }
   /** Set by file-mutating tools so the trace can record both states. */
   fileChange?: FileChange
+  /** Every file a shell command touched, one record per path. */
+  fileChanges?: FileChange[]
   /** Set when the full, pre-truncation output was written to disk. */
   spill?: { stdout?: string; stderr?: string; bytes: number; truncated?: boolean }
   /** Process exit code for command-running tools; `run_tests` is judged by it alone. */

@@ -74,6 +74,39 @@ test('连续编辑按序重建并逐步自校验', () => {
     assert.equal(outcome.steps[0].after, 'const a = 2\n')
 })
 
+test('run_terminal 的批量 fileChanges 可完整重建', () => {
+    const root = fixture('const a = 1\n')
+    const rewrite = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,1 +1,1 @@', '-const a = 1', '+const a = 2', ''].join('\n')
+    const created = ['--- a/src/b.ts', '+++ b/src/b.ts', '@@ -0,0 +1,1 @@', '+export const b = 2', ''].join('\n')
+    const run = runDir([
+        {
+            type: 'tool/result',
+            seq: 1,
+            data: {
+                step: 1,
+                name: 'run_terminal',
+                fileChanges: [
+                    {
+                        stateBefore: { path: `${CWD}\\src\\a.ts`, sha256: sha256('const a = 1\n'), size: 12 },
+                        stateAfter: { path: `${CWD}\\src\\a.ts`, sha256: sha256('const a = 2\n'), size: 12 },
+                        unifiedDiff: rewrite,
+                    },
+                    {
+                        stateBefore: null,
+                        stateAfter: { path: `${CWD}\\src\\b.ts`, sha256: sha256('export const b = 2\n'), size: 18 },
+                        unifiedDiff: created,
+                    },
+                ],
+            },
+        },
+    ])
+    const outcome = replayTrace(run, root)
+    assert.equal(outcome.complete, true)
+    assert.equal(outcome.steps.length, 2)
+    assert.equal(outcome.workspace.files.get('src/a.ts'), 'const a = 2\n')
+    assert.equal(outcome.workspace.files.get('src/b.ts'), 'export const b = 2\n')
+})
+
 test('哈希断链时只保留已校验前缀并标记不完整', () => {
     const root = fixture('const a = 1\n')
     const run = runDir([

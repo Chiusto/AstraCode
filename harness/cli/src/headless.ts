@@ -89,8 +89,11 @@ function changedFiles(events: readonly SessionEvent[], traceId: string, workspac
     if (event.type !== 'tool/result') continue
     if (traceId !== '' && event.traceId !== traceId) continue
     const after = event.data.stateAfter
-    if (after === undefined || after === null) continue
-    seen.add(displayPath(after.path, workspace))
+    if (after !== undefined && after !== null) seen.add(displayPath(after.path, workspace))
+    for (const change of event.data.fileChanges ?? []) {
+      const state = change.stateAfter ?? change.stateBefore
+      if (state !== null) seen.add(displayPath(state.path, workspace))
+    }
   }
   return [...seen].sort()
 }

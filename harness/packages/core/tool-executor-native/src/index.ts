@@ -94,6 +94,7 @@ function replayResult(record: LedgerRecord): ToolExecutionResult {
     replayed: true,
     ...record.exitCode === undefined ? {} : { exitCode: record.exitCode },
     ...record.fileChange === undefined ? {} : { fileChange: record.fileChange },
+    ...record.fileChanges === undefined ? {} : { fileChanges: record.fileChanges },
   }
   return record.isError
     ? {
@@ -254,6 +255,7 @@ export class NativeToolExecutor implements ToolExecutor {
         summary: outcome.summary,
         ...outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode },
         ...outcome.fileChange === undefined ? {} : { fileChange: outcome.fileChange },
+        ...outcome.fileChanges === undefined ? {} : { fileChanges: outcome.fileChanges },
       })
     }
     return outcome

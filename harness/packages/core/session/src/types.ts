@@ -6,7 +6,7 @@
 
 import type { LlmRetryEventData, LlmRetryStartedEventData } from '../../../llm/llm-retry/src/types.ts'
 import type { Message, TokenUsage, ToolSchema } from '../../../llm/llm/src/index.ts'
-import type { FileState } from '../../tools/src/contracts.ts'
+import type { FileChange, FileState } from '../../tools/src/contracts.ts'
 
 /** 0-based position of an event in the durable log. */
 export type SessionSeq = number
@@ -102,6 +102,8 @@ export interface SessionEventMap {
     stateBefore?: FileState | null
     stateAfter?: FileState | null
     unifiedDiff?: string
+    /** One entry per file a shell command wrote, so replay sees the whole batch. */
+    fileChanges?: FileChange[]
     /** Full output spilled to disk; absolute paths next to the run's trace. */
     spill?: { stdout?: string; stderr?: string; bytes: number; truncated?: boolean }
     /** Set when the result came from the idempotency ledger instead of a run. */

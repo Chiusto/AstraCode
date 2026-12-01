@@ -103,3 +103,40 @@ test('readTrace 提取编辑、读取与工具计数', () => {
     assert.equal(trace.toolCounts.edit_file, 1)
     assert.equal(trace.totalSteps, 1)
 })
+
+test('run_terminal 的 fileChanges 逐文件展开为编辑', () => {
+    const modified = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,1 +1,1 @@', '-const a = 1', '+const a = 2', ''].join('\n')
+    const removed = ['--- a/src/gone.ts', '+++ b/src/gone.ts', '@@ -1,1 +0,0 @@', '-export const gone = 1', ''].join('\n')
+    const dir = traceDir([
+        { type: 'cwd', seq: 0, data: { cwd: CWD } },
+        {
+            type: 'tool/result',
+            seq: 1,
+            data: {
+                step: 1,
+                name: 'run_terminal',
+                fileChanges: [
+                    {
+                        stateBefore: { path: `${CWD}\\src\\a.ts`, sha256: 'old', size: 12 },
+                        stateAfter: { path: `${CWD}\\src\\a.ts`, sha256: 'new', size: 12 },
+                        unifiedDiff: modified,
+                    },
+                    {
+                        stateBefore: { path: `${CWD}\\src\\gone.ts`, sha256: 'was', size: 20 },
+                        stateAfter: null,
+                        unifiedDiff: removed,
+                    },
+                ],
+            },
+        },
+    ])
+
+    const trace = readTrace(dir)
+    assert.deepEqual(
+        trace.edits.map((edit) => [edit.path, edit.afterSha, edit.deleted === true]),
+        [
+            ['src/a.ts', 'new', false],
+            ['src/gone.ts', '', true],
+        ],
+    )
+})

@@ -9,8 +9,11 @@ export interface TraceEdit {
     /** Workspace-relative path, forward slashes. */
     path: string
     beforeSha: string | null
+    /** Empty when the command deleted the file. */
     afterSha: string
     diff: string
+    /** Set when the recorded change removed the file instead of rewriting it. */
+    deleted?: boolean
 }
 
 /** A `read_file` call reduced to the line range the model actually observed. */
@@ -183,6 +186,37 @@ export function readTrace(runDir: string): TraceSummary {
         const before = asRecord(data.stateBefore)
         const seq = num(event.seq) ?? 0
         const step = num(data.step) ?? 0
+
+        // A shell command reports every file it touched in one batch; each entry
+        // becomes an independent edit so replay never sees a silent write.
+        const batch = Array.isArray(data.fileChanges) ? data.fileChanges : null
+        if (batch !== null) {
+            for (const raw of batch) {
+                const change = asRecord(raw)
+                if (change === null) continue
+                const afterState = asRecord(change.stateAfter)
+                const beforeState = asRecord(change.stateBefore)
+                const diff = text(change.unifiedDiff)
+                const absolute = text(afterState?.path) ?? text(beforeState?.path)
+                if (diff === null || absolute === null) continue
+                const rel = relativeTo(cwd, absolute)
+                if (rel === null) {
+                    outside.push(absolute)
+                    continue
+                }
+                edits.push({
+                    seq,
+                    step,
+                    tool: name,
+                    path: rel,
+                    beforeSha: text(beforeState?.sha256),
+                    afterSha: afterState === null ? '' : text(afterState.sha256) ?? '',
+                    diff,
+                    ...afterState === null ? { deleted: true } : {},
+                })
+            }
+            continue
+        }
 
         if (after !== null) {
             const absolute = text(after.path)

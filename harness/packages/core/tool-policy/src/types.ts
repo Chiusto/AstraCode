@@ -53,6 +53,7 @@ export interface LedgerRecord {
   summary: string
   exitCode?: number
   fileChange?: FileChange
+  fileChanges?: FileChange[]
   /** Set when the stored content was cut at the ledger's size cap. */
   truncated?: boolean
 }

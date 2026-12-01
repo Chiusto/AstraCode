@@ -12,6 +12,7 @@ import { TextRetainer } from '../../../util/output-retention/src/index.ts'
 import type { ToolContext, ToolDefinition, ToolResult } from './contracts.ts'
 import { fileState, unifiedDiff } from './diff.ts'
 import { TERMINAL_OUTPUT_BYTES, retainText } from './presentation.ts'
+import { diffSnapshots, snapshotWorkspace } from './snapshot.ts'
 
 export {
   APPROVAL_ERROR_NAME,
@@ -178,6 +179,11 @@ async function runTerminal(args: Record<string, unknown>, ctx: ToolContext): Pro
 
   if (!existsSync(cwd)) return fail(`目录不存在：${cwd}`, '目录不存在')
 
+  // A heredoc or redirection bypasses the structured writers, so the source tree
+  // is photographed before and after the command and any drift is recorded as a
+  // normal FileChange.
+  const beforeState = snapshotWorkspace(cwd)
+
   // Each stream keeps a byte-bounded head and tail while the process runs, so a
   // chatty command cannot grow memory without limit.
   const out = new TextRetainer({ kind: 'headTail', headBytes: 32_768, tailBytes: 8_192 })
@@ -269,12 +275,20 @@ async function runTerminal(args: Record<string, unknown>, ctx: ToolContext): Pro
         bytes: (spilledOut?.bytes ?? 0) + (spilledErr?.bytes ?? 0),
         ...spilledOut?.truncated === true || spilledErr?.truncated === true ? { truncated: true } : {},
       }
+  const fileChanges = diffSnapshots(beforeState, snapshotWorkspace(cwd))
   return {
     isError: exitCode !== 0 || timedOut,
     content: parts.join('\n'),
     summary: firstLine === '' ? label : `${label} · ${firstLine}`,
     exitCode: exitCode ?? (timedOut ? 124 : 1),
     ...spill === undefined ? {} : { spill },
+    ...fileChanges.length === 0
+      ? {}
+      : {
+          fileChanges,
+          // Keep the singular field populated for consumers that predate multi-file writes.
+          ...fileChanges.length === 1 ? { fileChange: fileChanges[0] } : {},
+        },
   }
 }
 
@@ -551,7 +565,9 @@ export function createTools(options: CreateToolsOptions = {}): ToolDefinition[] 
       },
       sideEffect: 'destructive',
       applicableWhen: '需要运行命令、构建或检查仓库状态，且没有专用工具可用。',
-      prohibitedWhen: '读写文件或列目录时改用专用工具；不要用 shell 改写 tests/ 下的文件。',
+      prohibitedWhen:
+        '读写文件或列目录时改用专用工具；修改源码文件严禁使用 shell 重定向或 heredoc，必须用 edit_file 或 write_file；' +
+        '不要用 shell 改写 tests/ 下的文件。',
       run: runTerminal,
     },
     {

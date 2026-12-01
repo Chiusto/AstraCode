@@ -43,6 +43,15 @@ test('新建文件保留尾部换行', () => {
     assert.equal(workspace.files.get('src/new.ts'), 'export const a = 1\nexport const b = 2\n')
 })
 
+test('删除记录直接移除文件', () => {
+    const workspace = { files: new Map([['src/a.ts', 'const a = 1\n']]) }
+    const diff = ['--- a/src/a.ts', '+++ b/src/a.ts', '@@ -1,1 +0,0 @@', '-const a = 1', ''].join('\n')
+    const result = applyEdit(workspace, { path: 'src/a.ts', diff, deleted: true })
+    assert.equal(result.ok, true)
+    assert.equal(workspace.files.has('src/a.ts'), false)
+    assert.equal(applyEdit(workspace, { path: 'src/a.ts', diff, deleted: true }).ok, false)
+})
+
 test('越界路径被拒绝', () => {
     const workspace = { files: new Map<string, string>() }
     const result = applyEdit(workspace, { path: '../escape.ts', diff: '@@ -0,0 +1,1 @@\n+x' })

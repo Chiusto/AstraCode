@@ -121,9 +121,18 @@ export function isFullReplacement(diff: string): boolean {
 }
 
 /** Apply one recorded edit in place; the workspace is left untouched on failure. */
-export function applyEdit(workspace: Workspace, edit: { path: string; diff: string }): ApplyResult {
+export function applyEdit(
+    workspace: Workspace,
+    edit: { path: string; diff: string; deleted?: boolean },
+): ApplyResult {
     if (edit.path.startsWith('..') || edit.path.includes('/../')) {
         return { path: edit.path, ok: false, reason: '路径越界' }
+    }
+    // A deleted file has no post-state; the diff only documents the removal.
+    if (edit.deleted === true) {
+        if (!workspace.files.has(edit.path)) return { path: edit.path, ok: false, reason: '删除目标不存在' }
+        workspace.files.delete(edit.path)
+        return { path: edit.path, ok: true }
     }
     const current = workspace.files.get(edit.path)
     const created = current === undefined
