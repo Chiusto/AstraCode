@@ -8,6 +8,7 @@ import {
     reconcileLedger,
     settlementLedger,
 } from '../../src/workflows/paid-ledger.ts'
+import { advanceRefund, refundLedger } from '../../src/workflows/refund-ledger.ts'
 
 test('目录权重与既有分配器保持可用', () => {
     assert.deepEqual(catalogWeights(['SKU-MUG', 'SKU-BOX']), [2500, 800])
@@ -32,4 +33,21 @@ test('台账入口返回完整的两端结构', () => {
     assert.equal(ledger.perLineGap.length, 3)
     assert.equal(typeof ledger.paidGap, 'number')
     assert.equal(typeof ledger.refundGap, 'number')
+})
+
+test('退款台账入口可被调用且行数与结算单一致', () => {
+    const before = createSettlementState({
+        lines: [{ sku: 'SKU-A', quantity: 1, unitPriceCents: 3000, lineTotalCents: 3000 }],
+        discountCents: 100,
+    })
+    const next = advanceRefund(before, {
+        sku: 'SKU-A',
+        quantity: 1,
+        refundCents: 100,
+        clawbackCents: 0,
+        status: 'paid',
+    })
+    assert.equal(next.orderId, before.orderId)
+    const ledger = refundLedger(before, [])
+    assert.equal(ledger.offsetsByLine.length, before.lines.length)
 })

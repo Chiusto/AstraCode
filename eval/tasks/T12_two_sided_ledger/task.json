@@ -10,7 +10,8 @@
     "tests/private/paid.conservation.test.ts",
     "tests/private/refundable.conservation.test.ts",
     "tests/private/joint.conservation.test.ts",
-    "tests/private/settlement.conservation.test.ts"
+    "tests/private/settlement.conservation.test.ts",
+    "tests/private/rounds.conservation.test.ts"
   ],
   "pass_to_pass": [
     "tests/public/baseline/money.test.ts",

@@ -43,3 +43,48 @@ diff --git a/src/workflows/paid-ledger.ts b/src/workflows/paid-ledger.ts
 +    const refundableTotal = state.paidCents - state.refundedCents - state.clawbackCents
      return reconcileLedger(state.paidCents, refundableTotal, weights)
  }
+diff --git a/src/workflows/refund-ledger.ts b/src/workflows/refund-ledger.ts
+--- a/src/workflows/refund-ledger.ts
++++ b/src/workflows/refund-ledger.ts
+@@ -8,5 +8,4 @@
+ import type { Cents, OrderStatus } from '../models/types.ts'
+-import { roundHalfUpCents, sumCents } from '../utils/money.ts'
+ import type { SettlementState } from './contracts.ts'
+ import type { Ledger } from './paid-ledger.ts'
+-import { settlementLedger } from './paid-ledger.ts'
++import { allocatePaidShares, settlementLedger } from './paid-ledger.ts'
+@@ -30,10 +30,13 @@
+ /** Fold one refund round into the settlement snapshot. */
+ export function advanceRefund(state: SettlementState, event: RefundEvent): SettlementState {
+     return {
+         ...state,
+         status: event.status,
+-        refundedCents: event.refundCents,
+-        clawbackCents: event.clawbackCents,
+-        refundedBySku: { [event.sku]: event.quantity },
++        refundedCents: state.refundedCents + event.refundCents,
++        clawbackCents: state.clawbackCents + event.clawbackCents,
++        refundedBySku: {
++            ...state.refundedBySku,
++            [event.sku]: (state.refundedBySku[event.sku] ?? 0) + event.quantity,
++        },
+     }
+ }
+@@ -41,8 +45,13 @@
+ /** Ledger after the given refund rounds, with the offsets they credited. */
+ export function refundLedger(state: SettlementState, events: readonly RefundEvent[]): RefundLedger {
+-    const rounds = Math.max(events.length, 1)
+-    const refunded = sumCents(events.map((event) => event.refundCents))
+-    const perLine = roundHalfUpCents(refunded / rounds)
+-    const offsetsByLine = state.lines.map(() => perLine)
+-    const settled = events.reduce((current, event) => advanceRefund(current, event), state)
++    const offsetsByLine = state.paidByLine.map(() => 0)
++    let settled = state
++    for (const event of events) {
++        allocatePaidShares(event.refundCents, state.paidByLine).forEach((share, index) => {
++            offsetsByLine[index] = (offsetsByLine[index] ?? 0) + share
++        })
++        settled = advanceRefund(settled, event)
++    }
+     return { ...settlementLedger(settled), offsetsByLine }
+ }

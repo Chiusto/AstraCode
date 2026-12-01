@@ -30,6 +30,9 @@ const REPO_ROOT = resolve(SELF_DIR, '..')
 const DEFAULT_FIXTURE = join(SELF_DIR, 'fixtures', 'shopapi')
 const DEFAULT_CLI = join(REPO_ROOT, 'harness', 'cli', 'index.ts')
 
+/** Snapshot policies accepted by `--checkpoint-mode`; mirrors the CLI config. */
+const CHECKPOINT_MODES = new Set(['none', 'visible_test', 'random'])
+
 export interface JobOptions {
     tasks: readonly TaskBundle[]
     runs: number
@@ -38,6 +41,7 @@ export interface JobOptions {
     model: string
     fixtureDir: string
     invoker: Invoker
+    checkpointMode?: string
     maxAttempts?: number
     /** Override every task's `max_steps`, used for budget calibration runs. */
     maxSteps?: number
@@ -180,7 +184,7 @@ export async function runJob(options: JobOptions): Promise<Summary> {
             : options.tasks.map((task) => ({ ...task, spec: { ...task.spec, maxSteps: options.maxSteps as number } }))
 
     for (const task of tasks) {
-        const fingerprint = `${contentFingerprint(options.fixtureDir, task, options.maxSteps)}:${suiteHash}`
+        const fingerprint = `${contentFingerprint(options.fixtureDir, task, options.maxSteps)}:${suiteHash}:cp=${options.checkpointMode ?? 'none'}`
         for (let runIdx = 0; runIdx < options.runs; runIdx++) {
             const sandboxDir = join(root, `${task.spec.id}__r${runIdx}`)
             const gradeDir = `${sandboxDir}__grade`
@@ -249,6 +253,9 @@ interface CliOptions {
     runs: number
     job?: string
     model: string
+    checkpointMode: string
+    /** Snapshot policy for the headless CLI; part of the cache fingerprint. */
+    checkpointMode?: string
     exec?: string
     fixture: string
     maxAttempts: number
@@ -270,6 +277,7 @@ const HELP = `eval/runner.ts — 隔离评测 Runner
   --runs <n>            每题采样次数，默认 1
   --job <dir>           任务输出目录（summary.json 与 run 记录）
   --model <id>          模型 id，默认取 ASTRA_AGENT_MODEL 或 deepseek-chat
+  --checkpoint-mode <m> headless 快照策略：none（默认）/ visible_test / random
   --exec <cmd>          用脚本代替真实 Agent（在沙箱内执行，便于 Oracle 自检）
   --fixture <dir>       靶场目录，默认 eval/fixtures/shopapi
   --max-steps <n>       覆盖题目 max_steps（用于预算标定，写入缓存指纹）
@@ -284,6 +292,7 @@ function parseCli(argv: readonly string[]): CliOptions {
         taskDirs: [],
         runs: 1,
         model: process.env.ASTRA_AGENT_MODEL ?? 'deepseek-chat',
+        checkpointMode: 'none',
         fixture: DEFAULT_FIXTURE,
         maxAttempts: 3,
         keepSandbox: false,
@@ -315,6 +324,10 @@ function parseCli(argv: readonly string[]): CliOptions {
                 break
             case '--model':
                 options.model = value(index, flag)
+                index++
+                break
+            case '--checkpoint-mode':
+                options.checkpointMode = value(index, flag)
                 index++
                 break
             case '--exec':
@@ -354,6 +367,9 @@ async function main(): Promise<number> {
     }
     const options = parseCli(args)
     if (options.selfCheck) return selfCheck()
+    if (!CHECKPOINT_MODES.has(options.checkpointMode)) {
+        throw new Error(`未知的 checkpoint 模式：${options.checkpointMode}（可选 none、visible_test、random）`)
+    }
 
     const tasks = [
         ...(options.tasksDir === undefined ? [] : listTasks(resolve(options.tasksDir))),
@@ -370,7 +386,11 @@ async function main(): Promise<number> {
 
     const invoker =
         options.exec === undefined
-            ? createHeadlessInvoker({ cliEntry: DEFAULT_CLI, model: options.model })
+            ? createHeadlessInvoker({
+                  cliEntry: DEFAULT_CLI,
+                  model: options.model,
+                  checkpointMode: options.checkpointMode,
+              })
             : createShellInvoker(options.exec)
     const jobDir = resolve(options.job)
     const summary = await runJob({
@@ -379,6 +399,7 @@ async function main(): Promise<number> {
         jobDir,
         jobSlug: jobSlugFor(jobDir),
         model: options.model,
+        checkpointMode: options.checkpointMode,
         fixtureDir: options.fixture,
         invoker,
         maxAttempts: options.maxAttempts,

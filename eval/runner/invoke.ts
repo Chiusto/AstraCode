@@ -85,6 +85,8 @@ export interface HeadlessOptions {
     cliEntry: string
     /** Model id handed to the CLI; must match the version tuple. */
     model: string
+    /** Snapshot policy handed to the CLI: none, visible_test or random. */
+    checkpointMode?: string
     /** Extra wall clock on top of the task budget before the runner kills the child. */
     timeoutGraceMs?: number
 }
@@ -112,7 +114,7 @@ export function createHeadlessInvoker(options: HeadlessOptions): Invoker {
                     '--max-steps',
                     String(context.task.maxSteps),
                     '--checkpoint-mode',
-                    'none',
+                    options.checkpointMode ?? 'none',
                 ],
                 {
                     cwd: context.sandbox,
