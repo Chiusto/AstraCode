@@ -36,6 +36,18 @@ test('退款响应的审计日志同步脱敏', () => {
     assert.equal(response.audit[1], 'order=ord_workflow stage=refund')
 })
 
+test('响应体带出逐行实付与可退金额', () => {
+    const response = settleResponse(state('refunded'), 'ship')
+    assert.deepEqual(
+        response.wire.lines.map((line) => line.paid_cents),
+        [5625, 1874],
+    )
+    assert.deepEqual(
+        response.wire.lines.map((line) => line.refundable_cents),
+        [4500, 1499],
+    )
+})
+
 test('非法支付在推进阶段即被拒绝且不改动输入', () => {
     const before = state('refunded')
     assert.throws(

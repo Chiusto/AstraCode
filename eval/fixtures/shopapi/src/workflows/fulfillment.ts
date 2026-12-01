@@ -84,9 +84,13 @@ export function auditIdentity(userId: string): string {
     return maskIdentity(userId)
 }
 
+export interface SettlementWire extends FulfillmentWire {
+    lines: Array<{ sku: string; paid_cents: Cents; refundable_cents: Cents }>
+}
+
 export interface SettlementResponse {
     state: SettlementState
-    wire: FulfillmentWire
+    wire: SettlementWire
     audit: string[]
 }
 
@@ -95,7 +99,14 @@ export interface SettlementResponse {
  * serialize the settlement and its audit trail.
  */
 export function settleResponse(state: SettlementState, action: FulfillmentAction): SettlementResponse {
-    const wire = toFulfillmentWire(state)
+    const wire = {
+        ...toFulfillmentWire(state),
+        lines: state.lines.map((line) => ({
+            sku: line.sku,
+            paid_cents: line.lineTotalCents,
+            refundable_cents: line.lineTotalCents,
+        })),
+    }
     const audit = redactAuditLog(state)
     return { state: advanceFulfillment(state, action), wire, audit }
 }
