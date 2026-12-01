@@ -32,6 +32,11 @@ export function createSystemPrompt(config: CliConfig, tools: readonly ToolDefini
         '- 修改文件前先用 read_file 确认原文；小范围改动用 edit_file，整文件重写才用 write_file。',
         '- 一次调用只做一件事；命令保持简短，不要运行需要交互输入的程序。',
         '- 工具失败时先读错误信息再决定下一步，不要重复同样的失败调用。',
+        ...(tools.some((tool) => tool.name === 'run_tests')
+          ? [
+              '- 运行测试必须使用 run_tests（零参数，命令由 harness 固定），不要用 run_terminal 执行 node --test 之类命令；只有 run_tests 的退出码会触发检查点。',
+            ]
+          : []),
       ].join('\n'),
     },
     {

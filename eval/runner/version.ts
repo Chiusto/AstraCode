@@ -2,6 +2,7 @@ import { resolveConfig } from '../../harness/cli/src/config.ts'
 import { createSystemPrompt } from '../../harness/cli/src/prompt.ts'
 import { hashToolset, harnessGitCommit, sha256 } from '../../harness/packages/core/agent-loop/src/run-info.ts'
 import { createTools } from '../../harness/packages/core/tools/src/index.ts'
+import { PUBLIC_TEST_COMMAND } from './invoke.ts'
 import type { VersionTuple } from './types.ts'
 
 /**
@@ -22,7 +23,7 @@ export function resolveVersionTuple(workspace: string, model: string): VersionTu
         help: false,
         version: false,
     })
-    const tools = createTools()
+    const tools = createTools({ testCommand: PUBLIC_TEST_COMMAND })
     return {
         model: config.model,
         promptHash: sha256(createSystemPrompt(config, tools)()),

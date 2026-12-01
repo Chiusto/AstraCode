@@ -117,6 +117,18 @@ function structuredToolError(
   }
 }
 
+/** Commands that run the project's visible suite through the shell instead of `run_tests`. */
+const SHELL_TEST_COMMAND = /(^|[\s;&|])node\s+--test\b|\b(npm|pnpm|yarn)\s+(run\s+)?test\b/
+
+function shellRunsVisibleTests(argumentsText: string): boolean {
+  try {
+    const parsed = JSON.parse(argumentsText) as { command?: unknown }
+    return typeof parsed.command === 'string' && SHELL_TEST_COMMAND.test(parsed.command)
+  } catch {
+    return SHELL_TEST_COMMAND.test(argumentsText)
+  }
+}
+
 /** Run one user turn to completion. The caller owns the agent's running status. */
 export async function runTurn(
   agent: Agent,
@@ -214,20 +226,37 @@ export async function runTurn(
   ): void => {
     const controller = options.checkpoint
     if (controller === undefined) return
+    const observations = results.map(({ callId, result }) => {
+      const name = calls.find((call) => call.id === callId)?.name ?? ''
+      return {
+        name,
+        isError: result.isError,
+        ...result.exitCode === undefined ? {} : { exitCode: result.exitCode },
+        wroteFiles: name === 'write_file' || name === 'edit_file' || name === 'run_terminal',
+      }
+    })
+    // A shell run of the visible suite is the same signal as `run_tests`: without
+    // it, agents that keep using `node --test` would never trigger a checkpoint.
+    if (!observations.some((item) => item.name === 'run_tests')) {
+      const shell = results.find(({ callId, result }) => {
+        const call = calls.find((candidate) => candidate.id === callId)
+        return call?.name === 'run_terminal' && result.exitCode !== undefined && shellRunsVisibleTests(call.arguments)
+      })
+      if (shell !== undefined) {
+        observations.push({
+          name: 'run_tests',
+          isError: shell.result.isError,
+          exitCode: shell.result.exitCode as number,
+          wroteFiles: false,
+        })
+      }
+    }
     const action = controller.afterToolBatch({
       seq: session.seq,
       turn,
       step,
       maxSteps,
-      results: results.map(({ callId, result }) => {
-        const name = calls.find((call) => call.id === callId)?.name ?? ''
-        return {
-          name,
-          isError: result.isError,
-          ...result.exitCode === undefined ? {} : { exitCode: result.exitCode },
-          wroteFiles: name === 'write_file' || name === 'edit_file' || name === 'run_terminal',
-        }
-      }),
+      results: observations,
     })
 
     if (action.kind === 'save') {

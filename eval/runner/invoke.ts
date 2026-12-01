@@ -5,6 +5,9 @@ import type { HeadlessResult, Invoker, InvokeContext, InvokeOutcome } from './ty
 
 const OUTPUT_LIMIT = 2 * 1024 * 1024
 
+/** Public suite command handed to `run_tests`; it never touches `tests/private`. */
+export const PUBLIC_TEST_COMMAND = 'node --test "tests/public/**/*.test.ts"'
+
 function append(current: string, chunk: string): string {
     if (current.length >= OUTPUT_LIMIT) return current
     return current + chunk.slice(0, OUTPUT_LIMIT - current.length)
@@ -118,7 +121,13 @@ export function createHeadlessInvoker(options: HeadlessOptions): Invoker {
                 ],
                 {
                     cwd: context.sandbox,
-                    env: { ...process.env, ASTRA_TIMEOUT_MS: String(budgetMs) },
+                    env: {
+                        ...process.env,
+                        ASTRA_TIMEOUT_MS: String(budgetMs),
+                        // Public suite only: `run_tests` is the checkpoint signal, and the
+                        // command is fixed here so the model can never reach hidden tests.
+                        ASTRA_TEST_COMMAND: PUBLIC_TEST_COMMAND,
+                    },
                     timeoutMs: budgetMs + grace,
                     shell: false,
                 },
