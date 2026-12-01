@@ -70,7 +70,10 @@ export function replayTrace(runDir: string, fixtureDir: string): ReplayOutcome {
             break
         }
         const actual = sha256(after)
-        if (edit.afterSha !== '' && actual !== edit.afterSha) {
+        // Scripts that rewrite files in text mode (e.g. `python - <<'PY'` on Windows)
+        // leave CRLF on disk while the diff itself is stored with LF line endings.
+        const crlf = after.includes('\n') && !after.includes('\r\n') ? after.replace(/\n/g, '\r\n') : null
+        if (edit.afterSha !== '' && actual !== edit.afterSha && (crlf === null || sha256(crlf) !== edit.afterSha)) {
             drift = {
                 seq: edit.seq,
                 step: edit.step,

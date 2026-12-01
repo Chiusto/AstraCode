@@ -107,6 +107,22 @@ test('run_terminal 的批量 fileChanges 可完整重建', () => {
     assert.equal(outcome.workspace.files.get('src/b.ts'), 'export const b = 2\n')
 })
 
+test('脚本按 CRLF 落盘时哈希仍可校验通过', () => {
+    const root = fixture('const a = 1\n')
+    const run = runDir([
+        editEvent({
+            seq: 1,
+            step: 1,
+            before: 'const a = 1\n',
+            after: 'const a = 2\n',
+            afterSha: sha256('const a = 2\r\n'),
+        }),
+    ])
+    const outcome = replayTrace(run, root)
+    assert.equal(outcome.complete, true)
+    assert.equal(outcome.workspace.files.get('src/a.ts'), 'const a = 2\n')
+})
+
 test('哈希断链时只保留已校验前缀并标记不完整', () => {
     const root = fixture('const a = 1\n')
     const run = runDir([
