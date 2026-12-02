@@ -291,6 +291,8 @@ export interface GroupReport {
     jobs: string[]
     tracks: TrackMetrics[]
     tasks: TaskRow[]
+    /** Per-run rows, kept so the gate can compute Pass@k for regression guards. */
+    runs: RunView[]
 }
 
 export interface AggregatePayload {
@@ -349,6 +351,7 @@ export function buildReport(groups: readonly { label: string; jobs: string[]; vi
                 )
                 .filter((metrics) => metrics.runs > 0),
             tasks: taskRows(group.views),
+            runs: group.views,
         })),
         runs: groups.flatMap((group) => group.views),
     }

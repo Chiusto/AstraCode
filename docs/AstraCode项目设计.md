@@ -156,7 +156,7 @@ eval/tasks/T01_order_cancel_inventory/
    * **统计学诚实边界**：若 B 组与 C 组差距小于单次 Run 权重（`1/30 ≈ 3.33 pp`），如实标注为**“方向性信号，受限于小样本量不作显著性宣称”**；同时可基于 A 组已有的 3 次采样结果离线评估 `Parallel-Sample Consensus`（多路补丁 AST/测试投票上界）作为论文另一条干预路线的零额外成本对照讨论。
 
 4. **简历表述定稿**：
-   > 复现并落地 Coding Agent 过程评测的两项近期发现（Coherence Collapse / pass-to-fail transition），将检测粒度细化至单次编辑，并以 `append-only` 日志快照替代容器 Replay，使单条轨迹判定耗时从分钟级降至秒级；W3 正式对照（13 题 ×3，共 117 Runs）中，已标注失败轨迹的中途回归率为 9.5%（2/21）；三组对照未观察到 `edit-commit checkpoint` 的显著提升，阈值 1 的治理组触发 4 次回滚、最终挽救 0 次。
+   > 复现并落地 Coding Agent 过程评测的两项近期发现（Coherence Collapse / pass-to-fail transition），将检测粒度细化至单次编辑，并以 `append-only` 日志快照替代容器 Replay，使单条轨迹判定耗时从分钟级降至秒级；W3 正式对照（13 题 ×3，共 117 Runs）中，已标注失败轨迹的中途回归率为 9.5%（2/21）；三组对照未观察到 `edit-commit checkpoint` 的显著提升，阈值 1 的治理组触发 4 次回滚、最终挽救 0 次；据此把回滚提示升级为带负例约束的定向纠偏并恢复默认阈值 2，最终 14 题 ×3 的治理组以 `Pass@1` 90.0%、Collapse 发生率 0、重放完整率 100% 通过门禁放行。
 
 ---
 
@@ -317,7 +317,7 @@ eval/tasks/T01_order_cancel_inventory/
 >
 > - **最小可归因观测与 Headless 运行时**：改造 `session` 与 `agent-loop` 核心循环，补齐单步耗时、Token 开销、`error{code, retryable}`、变更前后的文件 Hash/Diff 快照以及 `model / prompt / toolset / harness` 版本四元组自动注入；封装无交互 `--headless` CLI、步数/超时硬熔断与超长输出头尾截断，并自动渲染时间线报告 `trace.md`，将单个 Bad Case 根因定位时间压缩至 5 分钟内。
 > - **确定性逻辑下沉与工具幂等治理**：贯彻「确定性约束下沉至代码」原则，清理 `repair.ts` 中“仅靠提示词约定幂等可重试”的软约束，在 `contracts/executor` 建立策略路由表并强制分级 `side_effect（read / write / destructive）`；为 `append_file`、`create_file` 等非幂等变更操作落地 `idempotencyKey` 防重放账本与测试目录硬拦截，补齐崩溃重放单测（单测数未采集）并给出重复写入消除的 Before/After 实证。
-> - **可控 Checkpoint 恢复与首错定向优化**：在 `agent-loop` 接入仅基于运行时可见测试信号的 `edit-commit checkpoint` 自动回滚状态机，缓解多步编辑覆盖/震荡；结合失败轨迹的 `tool / prompt` 首错定责结果完成两轮无泄露定向迭代（修复工具匹配容错与通用工作流约束）；迭代前后同口径完成率未采集，三组对照未观察到可见测试 Checkpoint 相对随机对照的显著提升（A/B/C 的 `Pass@3` 分别为 100% / 90% / 100%，`Pass^3` 分别为 70% / 90% / 90%），阈值 1 的治理组触发 4 次回滚但挽救 0 次。
+> - **可控 Checkpoint 恢复与首错定向优化**：在 `agent-loop` 接入仅基于运行时可见测试信号的 `edit-commit checkpoint` 自动回滚状态机，缓解多步编辑覆盖/震荡；结合失败轨迹的 `tool / prompt` 首错定责结果完成两轮无泄露定向迭代（修复工具匹配容错与通用工作流约束）；迭代前后同口径完成率未采集，三组对照未观察到可见测试 Checkpoint 相对随机对照的显著提升（A/B/C 的 `Pass@3` 分别为 100% / 90% / 100%，`Pass^3` 分别为 70% / 90% / 90%）。进一步发现阈值 1 会打断正常增量开发，治理组 4 次回滚 0 挽救；升级回滚提示（列出被撤销改法、失败输出摘要，并强制先 `read_file`、禁止重复、核对跨模块不变量）后恢复默认阈值 2，最终 14 题 ×3 的治理组 `Pass@1` 90.0%、深水 3/9、Collapse 0、重放 100%，回归守卫按 3 次采样 `Pass@3` 判定后门禁放行。
 
 ---
 

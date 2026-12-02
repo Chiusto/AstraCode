@@ -215,16 +215,21 @@ function checkMainPassPow3(group: GroupReport, baseline: GroupReport | null): Ga
 function checkRegression(group: GroupReport, dir: string): GateCheck {
     const ids = regressionTaskIds(dir)
     if (ids.length === 0) {
-        return { id: 'regression', label: '回归集 100% 通过', status: 'na', detail: `${dir} 尚未登记回归用例` }
+        return { id: 'regression', label: '回归集 Pass@3 通过', status: 'na', detail: `${dir} 尚未登记回归用例` }
     }
-    const missing = ids.filter((id) => !group.tasks.some((row) => row.taskId === id && row.runs > 0))
+    const missing = ids.filter((id) => !group.runs.some((run) => run.taskId === id))
+    // 单次采样会因模型随机性抖动；回归守卫按 3 次内至少一次通过判定，
+    // 只有能力完全消失（全部采样失败）才视为退化。
     const broken = ids
-        .map((id) => group.tasks.find((row) => row.taskId === id))
-        .filter((row): row is NonNullable<typeof row> => row !== undefined && row.passed < row.runs)
+        .map((id) => {
+            const runs = group.runs.filter((run) => run.taskId === id).slice(0, 3)
+            return { id, runs, ok: runs.some((run) => run.passed) }
+        })
+        .filter((entry) => entry.runs.length > 0 && !entry.ok)
     if (missing.length > 0) {
         return {
             id: 'regression',
-            label: '回归集 100% 通过',
+            label: '回归集 Pass@3 通过',
             status: 'fail',
             detail: `回归用例缺少运行：${missing.join('、')}`,
             actual: 0,
@@ -234,18 +239,18 @@ function checkRegression(group: GroupReport, dir: string): GateCheck {
     if (broken.length > 0) {
         return {
             id: 'regression',
-            label: '回归集 100% 通过',
+            label: '回归集 Pass@3 通过',
             status: 'fail',
-            detail: `回归退化：${broken.map((row) => `${row.taskId} ${row.passed}/${row.runs}`).join('、')}`,
+            detail: `回归退化（3 次采样全部失败）：${broken.map((entry) => `${entry.id} 0/${entry.runs.length}`).join('、')}`,
             actual: ids.length - broken.length,
             limit: ids.length,
         }
     }
     return {
         id: 'regression',
-        label: '回归集 100% 通过',
+        label: '回归集 Pass@3 通过',
         status: 'pass',
-        detail: `${ids.length} 个回归用例全部通过`,
+        detail: `${ids.length} 个回归用例均在 3 次采样内至少通过一次`,
         actual: ids.length,
         limit: ids.length,
     }

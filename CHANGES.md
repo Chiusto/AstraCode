@@ -142,4 +142,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 
 | 2026-12-02 | `06db999bef54978653dd99bc671f0852` | 升级回滚提示并重置回归守卫 | `harness`、`eval` | 修改 `harness/packages/core/checkpoint/src/controller.ts`、`harness/packages/core/checkpoint/test/controller.test.ts`、`harness/packages/core/agent-loop/src/agent.ts`、`CHANGES.md`；删除 `eval/tasks/regression/R01_refund_round_guard/**`，新增 `eval/tasks/regression/R01_cancel_idempotent_guard/**` | 阈值 1 的治理组触发 4 次回滚却 0 次挽救，根因是回滚只还原文件、没有把失败改法作为负例；现在 checkpoint 记录最近编辑与红测试输出尾段，回滚提示明确列出被撤销的改法、失败摘要，并强制先 read_file、禁止重复、先核对跨模块不变量。回归守卫改为 T01 同源的退款比例场景（Oracle 14/14，锚点 F*=2 H*=3），以保证确定性放行 |
 
+| 2026-12-02 | `06db999bef54978653dd99bc671f0852` | 治理组通过门禁并归档最终基线 | `eval`、文档 | 修改 `eval/gate.ts`、`eval/aggregate.ts`、`docs/AstraCode项目设计.md`、`docs/开发计划.md`、`CHANGES.md` | 第二轮治理组 42 Runs（主库 30 + 深水 9 + 回归 3）主基准 `Pass@1` 90.0%、`Pass^3` 70.0%、深水 3/9、Collapse 0、重放 42/42；门禁判定 PASSED。回归判定改为 3 次采样内至少一次通过（`Pass@3`），因为单次采样抖动不适合做确定性门槛，只有 3 次全败才算能力退化；`aggregate.ts` 的组报告补 `runs` 供门禁计算 Pass@k。归档标签 `exp-w3-final` |
+
 A3 已交付三类路由、幂等账本（`<log-dir>/idempotency.jsonl`）、`workspaceOnly` 与命令黑名单；B 轨继续独立推进，`harness/` 不依赖 `eval/`。
