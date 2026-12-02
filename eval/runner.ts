@@ -42,6 +42,8 @@ export interface JobOptions {
     fixtureDir: string
     invoker: Invoker
     checkpointMode?: string
+    /** Consecutive red visible-test runs that trigger a rollback; default 2. */
+    testFailureThreshold?: number
     maxAttempts?: number
     /** Override every task's `max_steps`, used for budget calibration runs. */
     maxSteps?: number
@@ -184,7 +186,7 @@ export async function runJob(options: JobOptions): Promise<Summary> {
             : options.tasks.map((task) => ({ ...task, spec: { ...task.spec, maxSteps: options.maxSteps as number } }))
 
     for (const task of tasks) {
-        const fingerprint = `${contentFingerprint(options.fixtureDir, task, options.maxSteps)}:${suiteHash}:cp=${options.checkpointMode ?? 'none'}`
+        const fingerprint = `${contentFingerprint(options.fixtureDir, task, options.maxSteps)}:${suiteHash}:cp=${options.checkpointMode ?? 'none'}:tf=${options.testFailureThreshold ?? 2}`
         for (let runIdx = 0; runIdx < options.runs; runIdx++) {
             const sandboxDir = join(root, `${task.spec.id}__r${runIdx}`)
             const gradeDir = `${sandboxDir}__grade`
@@ -254,8 +256,7 @@ interface CliOptions {
     job?: string
     model: string
     checkpointMode: string
-    /** Snapshot policy for the headless CLI; part of the cache fingerprint. */
-    checkpointMode?: string
+    testFailureThreshold?: number
     exec?: string
     fixture: string
     maxAttempts: number
@@ -278,6 +279,7 @@ const HELP = `eval/runner.ts — 隔离评测 Runner
   --job <dir>           任务输出目录（summary.json 与 run 记录）
   --model <id>          模型 id，默认取 ASTRA_AGENT_MODEL 或 deepseek-chat
   --checkpoint-mode <m> headless 快照策略：none（默认）/ visible_test / random
+  --test-failure-threshold <n> 连续多少次红测试触发回滚，默认 2；写入缓存指纹
   --exec <cmd>          用脚本代替真实 Agent（在沙箱内执行，便于 Oracle 自检）
   --fixture <dir>       靶场目录，默认 eval/fixtures/shopapi
   --max-steps <n>       覆盖题目 max_steps（用于预算标定，写入缓存指纹）
@@ -330,6 +332,13 @@ function parseCli(argv: readonly string[]): CliOptions {
                 options.checkpointMode = value(index, flag)
                 index++
                 break
+            case '--test-failure-threshold': {
+                const parsed = Number(value(index, flag))
+                if (!Number.isInteger(parsed) || parsed < 1) throw new Error('--test-failure-threshold 需要正整数')
+                options.testFailureThreshold = parsed
+                index++
+                break
+            }
             case '--exec':
                 options.exec = value(index, flag)
                 index++
@@ -390,6 +399,9 @@ async function main(): Promise<number> {
                   cliEntry: DEFAULT_CLI,
                   model: options.model,
                   checkpointMode: options.checkpointMode,
+                  ...options.testFailureThreshold === undefined
+                      ? {}
+                      : { testFailureThreshold: options.testFailureThreshold },
               })
             : createShellInvoker(options.exec)
     const jobDir = resolve(options.job)
@@ -400,6 +412,9 @@ async function main(): Promise<number> {
         jobSlug: jobSlugFor(jobDir),
         model: options.model,
         checkpointMode: options.checkpointMode,
+        ...options.testFailureThreshold === undefined
+            ? {}
+            : { testFailureThreshold: options.testFailureThreshold },
         fixtureDir: options.fixture,
         invoker,
         maxAttempts: options.maxAttempts,

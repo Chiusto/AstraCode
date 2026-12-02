@@ -90,6 +90,8 @@ export interface HeadlessOptions {
     model: string
     /** Snapshot policy handed to the CLI: none, visible_test or random. */
     checkpointMode?: string
+    /** Consecutive red visible-test runs that trigger a rollback; CLI default is 2. */
+    testFailureThreshold?: number
     /** Extra wall clock on top of the task budget before the runner kills the child. */
     timeoutGraceMs?: number
 }
@@ -127,6 +129,9 @@ export function createHeadlessInvoker(options: HeadlessOptions): Invoker {
                         // Public suite only: `run_tests` is the checkpoint signal, and the
                         // command is fixed here so the model can never reach hidden tests.
                         ASTRA_TEST_COMMAND: PUBLIC_TEST_COMMAND,
+                        ...options.testFailureThreshold === undefined
+                            ? {}
+                            : { ASTRA_TEST_FAILURE_THRESHOLD: String(options.testFailureThreshold) },
                     },
                     timeoutMs: budgetMs + grace,
                     shell: false,

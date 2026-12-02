@@ -136,4 +136,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 
 | 2026-12-02 | `0c64436a9ffe7d6293d5475ec253f95f` | 新增盲测集并完成标注一致性校准 | `eval`、文档 | 新增 `eval/fixtures/shopapi/src/{billing/installments,ratelimit/window,reporting/coverage}.ts`、`eval/tasks_blind/B01_installment_split/**`、`eval/tasks_blind/B02_rate_window/**`、`eval/tasks_blind/B03_interval_coverage/**`、`docs/B4.2-盲测与标注校准.md`、`CHANGES.md` | 13 道题已参与多轮调参，需要独立盲测验证泛化；三题在配置冻结后编写，只新增自包含模块、不动既有源码，Oracle 3/3（基线 F2P 全挂 / P2P 全绿、补丁后全绿、锚点非空、题面无泄露），既有 13 题仍 13/13。盲跑 `Pass@1 1.000`、平均 6.0 步、重放 3/3；同时抽取 12 条 W3 轨迹人工复核归因桶，符合率 12/12，并记录盲测难度低于主基准、`Edit-Quality` 需再细分等边界 |
 
+| 2026-12-02 | `06db999bef54978653dd99bc671f0852` | 回滚阈值可配置并沉淀退款累计回归守卫 | `harness`、`eval` | 修改 `harness/packages/core/checkpoint/test/controller.test.ts`、`eval/runner.ts`、`eval/runner/invoke.ts`、`CHANGES.md`；新增 `eval/tasks/regression/R01_refund_round_guard/**` | 深水区在默认「连续 2 次红测试」下 0 次回滚，需要把阈值变成可实验参数：runner 新增 `--test-failure-threshold`，经 `ASTRA_TEST_FAILURE_THRESHOLD` 透传并写入缓存指纹，checkpoint 补阈值 1 的单测。另从 W3 多轮退款失败轨迹提炼累计覆盖问题，新增永久回归题 R01（Oracle 1/1，锚点 F*=1 H*=3，题面无泄露）；既有 13 题不受影响 |
+
 A3 已交付三类路由、幂等账本（`<log-dir>/idempotency.jsonl`）、`workspaceOnly` 与命令黑名单；B 轨继续独立推进，`harness/` 不依赖 `eval/`。

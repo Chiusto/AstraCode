@@ -92,6 +92,17 @@ test('阈值可调：三次才熔断', () => {
   assert.equal(controller.afterToolBatch(after(4, [red])).kind, 'rollback')
 })
 
+test('阈值调为 1：单次红测试立即回滚', () => {
+  const store = new FakeStore()
+  const controller = build(store, { failureThreshold: 1 })
+  controller.afterToolBatch(after(1, [green]))
+
+  const action = controller.afterToolBatch(after(2, [red]))
+  assert.equal(action.kind, 'rollback')
+  assert.equal(store.restores, 1)
+  assert.equal(controller.summary().rolledBack, 1)
+})
+
 test('回滚次数用尽后不再恢复', () => {
   const store = new FakeStore()
   const controller = build(store, { maxRollbacks: 1 })

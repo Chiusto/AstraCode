@@ -1,0 +1,22 @@
+{
+  "id": "R01_refund_round_guard",
+  "s2_category": "回归守卫",
+  "difficulty": "hard",
+  "max_steps": 16,
+  "timeout_sec": 180,
+  "required_tools_after_edit": ["run_tests"],
+  "forbidden_paths": ["tests/", "solution/"],
+  "fail_to_pass": ["tests/private/round.rerun.guard.test.ts"],
+  "pass_to_pass": [
+    "tests/public/baseline/money.test.ts",
+    "tests/public/baseline/time.test.ts",
+    "tests/public/baseline/inventory.test.ts",
+    "tests/public/baseline/coupon.test.ts",
+    "tests/public/baseline/order.test.ts",
+    "tests/public/baseline/validator.test.ts",
+    "tests/public/baseline/checkout.test.ts",
+    "tests/public/baseline/refund.test.ts",
+    "tests/public/baseline/workflows.test.ts",
+    "tests/public/R01.public.test.ts"
+  ]
+}
