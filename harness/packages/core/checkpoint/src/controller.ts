@@ -19,6 +19,8 @@ export interface ObservedToolResult {
   exitCode?: number
   /** Whether the call may have changed workspace files. */
   wroteFiles: boolean
+  /** Short, test-agnostic note: edited path or the tail of a failing run. */
+  detail?: string
 }
 
 export interface StepObservation {
@@ -78,6 +80,10 @@ export class WorkspaceCheckpointController implements CheckpointController {
   private editsSinceSave = 0
   private lastTestOk: boolean | undefined
   private latest: CheckpointManifest | undefined
+  /** Paths or tool notes from the edits that are about to be discarded. */
+  private recentEdits: string[] = []
+  /** Tail of the visible-suite output when the last run failed. */
+  private lastFailure: string | undefined
 
   constructor(options: WorkspaceCheckpointOptions) {
     this.store = options.store
@@ -90,6 +96,9 @@ export class WorkspaceCheckpointController implements CheckpointController {
 
     const tests = observation.results.filter((result) => result.name === 'run_tests')
     const edited = observation.results.some((result) => result.wroteFiles)
+    for (const result of observation.results) {
+      if (result.wroteFiles && result.detail !== undefined) this.rememberEdit(result.detail)
+    }
 
     if (tests.length > 0) {
       // The exit code is the whole signal: no parsing, no test names.
@@ -97,9 +106,11 @@ export class WorkspaceCheckpointController implements CheckpointController {
       if (passed) {
         this.failures = 0
         this.lastTestOk = true
+        this.lastFailure = undefined
         if (this.mode === 'visible_test') return this.save(observation, 'tests-green')
       } else {
         this.lastTestOk = false
+        this.lastFailure = tests.find((test) => test.detail !== undefined)?.detail
         this.failures += 1
         if (this.failures >= this.policy.failureThreshold) {
           const action = this.rollback('consecutive-test-failures')
@@ -128,15 +139,33 @@ export class WorkspaceCheckpointController implements CheckpointController {
       ? `连续 ${this.policy.failureThreshold} 次测试未通过`
       : '剩余步数不足且测试仍未通过'
     const quota = this.policy.maxRollbacks - action.rollbackIndex
-    return [
+    const discarded = this.recentEdits.length === 0
+      ? ['- （本轮没有记录到具体文件改动）']
+      : [...new Set(this.recentEdits)].slice(-3).map((item) => `- ${item}`)
+    const failure = this.lastFailure === undefined
+      ? '（无可见测试输出）'
+      : this.lastFailure.split('\n').slice(-6).join('\n').trim().slice(0, 500)
+    const prompt = [
       `工作区已回滚到检查点 ${action.manifest.id}（该检查点在可见测试全部通过时保存）。`,
       '',
       `- 触发原因：${trigger}。`,
       `- 已恢复 ${action.restored} 个文件，删除 ${action.removed} 个检查点之后新增的文件。`,
       `- 这是第 ${action.rollbackIndex}/${this.policy.maxRollbacks} 次回滚，剩余 ${quota} 次。`,
       '',
-      '请先 read_file 确认当前内容，再基于这份已通过的版本做最小改动；不要重复刚才导致失败的改法。',
+      '刚刚被撤销的改动（这些改法已被证明会破坏可见测试，禁止原样重复）：',
+      ...discarded,
+      '',
+      '最近一次可见测试失败输出（截断）：',
+      failure,
+      '',
+      '接下来必须遵守：',
+      '1. 先用 read_file 重新核对已恢复的源码，不要凭回滚前的记忆直接改写；',
+      '2. 不要重复上面列出的失败改法，换一个定位或改法；',
+      '3. 改代码前先确认跨模块不变量与边界条件，再动手做最小修改。',
     ].join('\n')
+    this.recentEdits = []
+    this.lastFailure = undefined
+    return prompt
   }
 
   summary(): { saved: number; rolledBack: number; lastId?: string } {
@@ -156,7 +185,16 @@ export class WorkspaceCheckpointController implements CheckpointController {
     this.latest = manifest
     this.saved += 1
     this.editsSinceSave = 0
+    this.recentEdits = []
+    this.lastFailure = undefined
     return { kind: 'save', manifest, reason }
+  }
+
+  /** Keep the last few edit paths/notes so a rollback can name what it undid. */
+  private rememberEdit(detail: string): void {
+    if (this.recentEdits[this.recentEdits.length - 1] === detail) return
+    this.recentEdits.push(detail)
+    if (this.recentEdits.length > 5) this.recentEdits.shift()
   }
 
   private rollback(reason: RollbackReason): CheckpointRollbackAction | undefined {

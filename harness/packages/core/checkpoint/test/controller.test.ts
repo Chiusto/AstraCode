@@ -103,6 +103,23 @@ test('阈值调为 1：单次红测试立即回滚', () => {
   assert.equal(controller.summary().rolledBack, 1)
 })
 
+test('回滚提示列出被撤销改法、失败输出与三条硬约束', () => {
+  const store = new FakeStore()
+  const controller = build(store)
+  controller.afterToolBatch(after(1, [green]))
+  controller.afterToolBatch(after(2, [{ ...edit, detail: '修改 src/services/order.ts' }]))
+  controller.afterToolBatch(after(3, [{ ...red, detail: 'expected 2, got 3' }]))
+  const action = controller.afterToolBatch(after(4, [{ ...red, detail: 'expected 2, got 3' }]))
+  assert.equal(action.kind, 'rollback')
+  if (action.kind !== 'rollback') return
+
+  const prompt = controller.rollbackPrompt(action)
+  assert.match(prompt, /修改 src\/services\/order\.ts/)
+  assert.match(prompt, /expected 2, got 3/)
+  assert.match(prompt, /read_file/)
+  assert.match(prompt, /禁止原样重复/)
+})
+
 test('回滚次数用尽后不再恢复', () => {
   const store = new FakeStore()
   const controller = build(store, { maxRollbacks: 1 })

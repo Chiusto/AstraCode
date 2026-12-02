@@ -129,6 +129,26 @@ function shellRunsVisibleTests(argumentsText: string): boolean {
   }
 }
 
+/** Compact note for a rollback prompt: edited path, or the tail of a failed run. */
+function checkpointDetail(
+  name: string,
+  argumentsText: string,
+  result: { content: string; exitCode?: number },
+): string | undefined {
+  if (name === 'edit_file' || name === 'write_file' || name === 'append_file') {
+    try {
+      const parsed = JSON.parse(argumentsText) as { path?: unknown }
+      return typeof parsed.path === 'string' ? `修改 ${parsed.path}` : undefined
+    } catch {
+      return undefined
+    }
+  }
+  const isTestRun = name === 'run_tests' || (name === 'run_terminal' && shellRunsVisibleTests(argumentsText))
+  if (!isTestRun || result.exitCode === 0) return undefined
+  const tail = result.content.split('\n').filter((line) => line.trim() !== '').slice(-4).join('\n').trim()
+  return tail === '' ? undefined : tail.slice(0, 300)
+}
+
 /** Run one user turn to completion. The caller owns the agent's running status. */
 export async function runTurn(
   agent: Agent,
@@ -227,12 +247,15 @@ export async function runTurn(
     const controller = options.checkpoint
     if (controller === undefined) return
     const observations = results.map(({ callId, result }) => {
-      const name = calls.find((call) => call.id === callId)?.name ?? ''
+      const call = calls.find((candidate) => candidate.id === callId)
+      const name = call?.name ?? ''
+      const detail = checkpointDetail(name, call?.arguments ?? '', result)
       return {
         name,
         isError: result.isError,
         ...result.exitCode === undefined ? {} : { exitCode: result.exitCode },
         wroteFiles: name === 'write_file' || name === 'edit_file' || name === 'run_terminal',
+        ...detail === undefined ? {} : { detail },
       }
     })
     // A shell run of the visible suite is the same signal as `run_tests`: without
@@ -243,11 +266,17 @@ export async function runTurn(
         return call?.name === 'run_terminal' && result.exitCode !== undefined && shellRunsVisibleTests(call.arguments)
       })
       if (shell !== undefined) {
+        const detail = checkpointDetail(
+          'run_tests',
+          calls.find((candidate) => candidate.id === shell.callId)?.arguments ?? '',
+          shell.result,
+        )
         observations.push({
           name: 'run_tests',
           isError: shell.result.isError,
           exitCode: shell.result.exitCode as number,
           wroteFiles: false,
+          ...detail === undefined ? {} : { detail },
         })
       }
     }
