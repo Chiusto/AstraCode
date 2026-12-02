@@ -138,4 +138,6 @@ git -C <上游克隆路径> ls-tree -r 39163dd3 -- packages/core/tools packages/
 
 | 2026-12-02 | `06db999bef54978653dd99bc671f0852` | 回滚阈值可配置并沉淀退款累计回归守卫 | `harness`、`eval` | 修改 `harness/packages/core/checkpoint/test/controller.test.ts`、`eval/runner.ts`、`eval/runner/invoke.ts`、`CHANGES.md`；新增 `eval/tasks/regression/R01_refund_round_guard/**` | 深水区在默认「连续 2 次红测试」下 0 次回滚，需要把阈值变成可实验参数：runner 新增 `--test-failure-threshold`，经 `ASTRA_TEST_FAILURE_THRESHOLD` 透传并写入缓存指纹，checkpoint 补阈值 1 的单测。另从 W3 多轮退款失败轨迹提炼累计覆盖问题，新增永久回归题 R01（Oracle 1/1，锚点 F*=1 H*=3，题面无泄露）；既有 13 题不受影响 |
 
+| 2026-12-02 | `06db999bef54978653dd99bc671f0852` | 回填 B4 实验数据并记录门禁阻断结论 | 文档 | `docs/AstraCode项目设计.md`、`docs/开发计划.md`、`CHANGES.md` | B4.3 治理组（visible_test + 阈值 1，14 题 ×3 = 42 Runs）实测主基准 26/30、深水 2/9、回归题 R01 0/3；快照 60 次、回滚 4 次、挽救 0 次，`eval/gate.ts` 以“主基准 Pass@1 86.7% 低于 90%”和“回归集 0/3”两条阻断（其余检查通过）。文档按真实数字回填 W3 三组、盲测 3/3 与 12/12 校准结论，未采集项明确标注，不改写为虚假提升 |
+
 A3 已交付三类路由、幂等账本（`<log-dir>/idempotency.jsonl`）、`workspaceOnly` 与命令黑名单；B 轨继续独立推进，`harness/` 不依赖 `eval/`。
