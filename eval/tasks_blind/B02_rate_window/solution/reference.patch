@@ -1,0 +1,13 @@
+diff --git a/src/ratelimit/window.ts b/src/ratelimit/window.ts
+index 08d9362..de278fe 100644
+--- a/src/ratelimit/window.ts
++++ b/src/ratelimit/window.ts
+@@ -41,7 +41,7 @@ export function admitEvents(events: readonly RateEvent[], windowMs: number, limi
+     const accepted: string[] = []
+     const rejected: string[] = []
+     for (const event of unique) {
+-        while (active.length > 0 && (active[0] ?? 0) < event.atMs - windowMs) active.shift()
++        while (active.length > 0 && (active[0] ?? 0) <= event.atMs - windowMs) active.shift()
+         if (active.length < limit) {
+             active.push(event.atMs)
+             accepted.push(event.id)

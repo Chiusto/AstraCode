@@ -1,0 +1,17 @@
+diff --git a/src/billing/installments.ts b/src/billing/installments.ts
+index 4dec295..f39c649 100644
+--- a/src/billing/installments.ts
++++ b/src/billing/installments.ts
+@@ -21,8 +21,10 @@ export interface InstallmentPlan {
+  */
+ export function splitInstallments(totalCents: number, parts: number): number[] {
+     if (parts <= 0) return []
+-    const perPart = Math.round(totalCents / parts)
+-    return Array.from({ length: parts }, () => perPart)
++    if (totalCents <= 0) return Array.from({ length: parts }, () => 0)
++    const base = Math.floor(totalCents / parts)
++    const remainder = totalCents - base * parts
++    return Array.from({ length: parts }, (_, index) => (index < remainder ? base + 1 : base))
+ }
+ 
+ /** 生成包含总额与期数的分期计划。 */

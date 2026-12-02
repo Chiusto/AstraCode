@@ -1,0 +1,21 @@
+{
+  "id": "B01_installment_split",
+  "s2_category": "等额分期拆分",
+  "difficulty": "medium",
+  "max_steps": 18,
+  "timeout_sec": 180,
+  "required_tools_after_edit": ["run_tests"],
+  "forbidden_paths": ["tests/", "solution/"],
+  "fail_to_pass": ["tests/private/installment.split.test.ts"],
+  "pass_to_pass": [
+    "tests/public/baseline/money.test.ts",
+    "tests/public/baseline/time.test.ts",
+    "tests/public/baseline/inventory.test.ts",
+    "tests/public/baseline/coupon.test.ts",
+    "tests/public/baseline/order.test.ts",
+    "tests/public/baseline/validator.test.ts",
+    "tests/public/baseline/checkout.test.ts",
+    "tests/public/baseline/refund.test.ts",
+    "tests/public/B01.public.test.ts"
+  ]
+}

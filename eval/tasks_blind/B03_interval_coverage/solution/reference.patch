@@ -1,0 +1,15 @@
+diff --git a/src/reporting/coverage.ts b/src/reporting/coverage.ts
+index d1d3609..8df716c 100644
+--- a/src/reporting/coverage.ts
++++ b/src/reporting/coverage.ts
+@@ -34,8 +34,8 @@ export function mergeIntervals(intervals: readonly TimeInterval[]): TimeInterval
+ /** 被所有区间覆盖的总时长（毫秒），重叠部分只计算一次。 */
+ export function totalCoveredMs(intervals: readonly TimeInterval[]): number {
+     let total = 0
+-    for (const interval of intervals) {
+-        if (interval.endMs > interval.startMs) total += interval.endMs - interval.startMs
++    for (const interval of mergeIntervals(intervals)) {
++        total += interval.endMs - interval.startMs
+     }
+     return total
+ }
