@@ -1,15 +1,14 @@
 {
-  "id": "R01_cancel_idempotent_guard",
+  "id": "R01_refund_ratio_guard",
   "s2_category": "回归守卫",
-  "difficulty": "medium",
+  "difficulty": "medium-hard",
   "max_steps": 18,
   "timeout_sec": 180,
   "required_tools_after_edit": ["run_tests"],
   "forbidden_paths": ["tests/", "solution/"],
   "fail_to_pass": [
-    "tests/private/cancel.conflict.test.ts",
-    "tests/private/cancel.idempotent.test.ts",
-    "tests/private/inventory.release.test.ts"
+    "tests/private/refund.partial.test.ts",
+    "tests/private/refund.full.test.ts"
   ],
   "pass_to_pass": [
     "tests/public/baseline/money.test.ts",
